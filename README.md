@@ -1,29 +1,42 @@
 # ArmPos-Show · 机械臂运动层位置控制
 
-[三维演练场](https://qianyuan1437.github.io/ArmPos-Show/) · [算法手册](https://qianyuan1437.github.io/ArmPos-Show/#guide) · [基准测试](https://qianyuan1437.github.io/ArmPos-Show/#bench) · [数学模型与复现协议](docs/methods.md)
+[多算法同轨迹对比](https://qianyuan1437.github.io/ArmPos-Show/#compare/p) · [三维演练场](https://qianyuan1437.github.io/ArmPos-Show/) · [算法手册](https://qianyuan1437.github.io/ArmPos-Show/#guide) · [基准测试](https://qianyuan1437.github.io/ArmPos-Show/#bench) · [数学模型与复现协议](docs/methods.md)
 
 在 Franka Panda（7 轴）和珞石 xMate SR3-C（6 轴）上对比 **13 种位置控制方法**。每个控制周期接收实测关节角与参考轨迹，返回下一周期的**绝对关节位置指令** `q_cmd`，单位为 rad。笛卡尔位置和位姿任务也经运动学映射到同一接口。
 
 本项目沿用 [RC-Show](https://github.com/QianYuan1437/RC-Show) 的双臂模型、统一任务和在线演练思路。Python 与浏览器分别计算闭环，使用同一组运动学参数。仿真用一阶位置伺服近似机器人内部跟踪响应，不计算力矩、接触力或刚体动力学。无需 GPU。
 
-[![Panda 在空间八字轨迹上运行阻尼最小二乘，右侧可修改伺服滞后及指令限制](docs/playground.png)](https://qianyuan1437.github.io/ArmPos-Show/)
+[![Panda 跟踪 MoveJ 时 P、速度前馈与 MPC 的对数误差曲线及同步指标](docs/comparison.png)](https://qianyuan1437.github.io/ArmPos-Show/#compare/p)
 
-## 先试三个实验
+## 在同一轨迹上对比算法
 
-1. 选择 **关节空间 → 五次多项式 MoveJ**，分别运行 P、速度前馈和 MPC。观察加入参考速度与未来轨迹后，误差峰值如何变化。
-2. 选择 **关节空间 → 伺服偏置扰动**，对比超前补偿与速度前馈。前者依赖伺服模型，后者使用实测位置反馈。
-3. 切换到 **SR3-C → 笛卡尔空间 → 近奇异起步**，对比伪逆、自适应阻尼与 QP。拖动速度和加速度上限，观察触限占比与路径偏差。
+打开演练场，选择机械臂、控制空间和轨迹，点击 **多算法对比**。可同时勾选关节空间全部 6 种或笛卡尔空间全部 7 种方法。各方法共享初始位形、参考序列、扰动、伺服参数及指令限制，控制器内部状态独立。
+
+- 点击图例或表格中的算法名，切换三维机械臂与实线曲线。拖动时间轴或点击曲线图，可在同一拍查看各算法的误差和轨迹。
+- 下拉切换跟踪误差、最大指令速度或最大指令加速度。位姿任务还支持姿态误差。量级差异大时可勾选**对数轴**。低于 0.001 的数值只在绘图时贴底。
+- 改动任一滑块会用新参数重新运行全部选中方法。**导出 CSV** 保存各算法逐帧结果、参考量和实验参数。基准测试页保留固定默认参数，便于复现。
+
+### 三个可直接运行的实验
+
+1. [MoveJ 上的比例、PID 和前馈](https://qianyuan1437.github.io/ArmPos-Show/#compare/p)。观察运动中段的误差和静止后的终值。还可勾选 MPC，切到对数轴查看小误差。
+2. [MPC 在阶跃前如何动作](https://qianyuan1437.github.io/ArmPos-Show/#compare/mpc)。在 0.2 到 0.4 s 拖动时间轴，比较预瞄与仅有当前参考的控制器。
+3. [近奇异起步时的三种逆解](https://qianyuan1437.github.io/ArmPos-Show/#compare/pinv)。比较 SR3-C 的伪逆、固定阻尼和自适应阻尼，检查起步误差和指令加速度。
 
 ## 方法索引
 
-| 空间 | 方法 | Python 标识 |
-| --- | --- | --- |
-| 关节反馈 | 比例、带微分滤波与抗饱和的 PID | `p`、`pid` |
-| 轨迹跟踪 | 速度前馈 + P、一阶伺服超前补偿 | `ff`、`lead` |
-| 鲁棒与预测 | 边界层滑模、20 步预瞄 MPC | `sliding`、`mpc` |
-| 微分逆运动学 | 归一化雅可比转置、伪逆、阻尼最小二乘 | `transpose`、`pinv`、`dls` |
-| 奇异与冗余处理 | 自适应阻尼、关节限位加权、零空间关节居中 | `adaptive`、`weighted`、`null` |
-| 约束优化 | 速度、加速度与制动边界内的二次规划 | `qp` |
+每篇均包含理论推导、参数默认值与调节影响、适用场景、局限和实验步骤。在线手册与仓库使用同一份 Markdown。
+
+| 关节空间 | 笛卡尔空间 |
+| --- | --- |
+| [比例反馈 P](docs/theory/p.md) | [归一化雅可比转置](docs/theory/transpose.md) |
+| [抗饱和 PID](docs/theory/pid.md) | [伪逆分解速率](docs/theory/pinv.md) |
+| [速度前馈 + P](docs/theory/ff.md) | [阻尼最小二乘](docs/theory/dls.md) |
+| [位置超前补偿](docs/theory/lead.md) | [自适应阻尼](docs/theory/adaptive.md) |
+| [边界层滑模](docs/theory/sliding.md) | [关节限位加权](docs/theory/weighted.md) |
+| [预瞄 MPC](docs/theory/mpc.md) | [零空间姿态优化](docs/theory/null.md) |
+| | [约束二次规划 QP](docs/theory/qp.md) |
+
+各篇文件名即 Python 算法标识，例如 `dls.md` 对应 `Controller(arm, "dls")`。统一运动学、指令制动边界和指标定义见[实验协议](docs/methods.md)。
 
 ## 快速开始
 

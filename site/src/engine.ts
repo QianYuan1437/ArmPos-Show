@@ -30,7 +30,7 @@ export type Task = keyof typeof tasks
 export const isJoint = (t: Task) =>
   ['step', 'movej', 'wave', 'bias'].includes(t)
 export const defaults = { gain: 8, speed: 0.65, lag: 0.035, accel: 12 }
-type Config = typeof defaults
+export type Config = typeof defaults
 const dt = 0.01
 const seq = (n: number) => Array.from({ length: n }, (_, i) => i)
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x))
@@ -239,18 +239,45 @@ export function simulate(
   method: string,
   cfg: Config = defaults,
 ) {
+  return simulateMany(arm, task, [method], cfg)[0].frames
+}
+
+export function simulateMany(
+  arm: Arm,
+  task: Task,
+  methods: string[],
+  cfg: Config = defaults,
+) {
+  if (!methods.length || new Set(methods).size !== methods.length)
+    throw new Error('请选择不同的算法')
   const spec = arms[arm],
     k = new Kinematics(spec),
     joint = isJoint(task)
-  if (!(joint ? joints : cart).includes(method))
+  if (!methods.every((m) => (joint ? joints : cart).includes(m)))
     throw new Error('控制空间与任务不匹配')
-  let q =
+  const q =
     task === 'singular'
       ? arm === 'panda'
         ? [0, 0, 0, -0.46, 0, 2.9, 0]
         : (Array(6).fill(0) as number[])
       : k.home.slice()
   const refs = reference(k, q, task)
+  return methods.map((method) => ({
+    method,
+    frames: run(k, task, method, cfg, q.slice(), refs),
+  }))
+}
+
+function run(
+  k: Kinematics,
+  task: Task,
+  method: string,
+  cfg: Config,
+  q: number[],
+  refs: Ref[],
+) {
+  const spec = arms[k.spec.name as Arm],
+    joint = isJoint(task)
   const alpha = -Math.expm1(-dt / cfg.lag),
     gain = cfg.gain
   const preview = method === 'mpc' ? mpc(alpha, gain) : undefined
@@ -272,6 +299,7 @@ export function simulate(
       q,
       cmd,
       p,
+      refQ: joint ? r.target : undefined,
       target: joint ? k.fk(r.target).p : r.target,
       error,
       angle,

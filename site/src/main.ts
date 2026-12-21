@@ -1,5 +1,6 @@
 import './style.css'
 import {
+  Group,
   BufferGeometry,
   Line,
   LineDashedMaterial,
@@ -10,7 +11,6 @@ import {
   Vector3,
 } from 'three'
 import {
-  simulate,
   defaults,
   tasks,
   cart,
@@ -21,6 +21,16 @@ import {
 } from './engine'
 import { RobotScene } from './robotScene'
 import { guide } from './guide'
+import { experiments } from './experiments'
+import {
+  compare,
+  color,
+  exportCSV,
+  stats,
+  unit,
+  type Metric,
+  type Runs,
+} from './comparison'
 import type benchmarkData from '../public/data/benchmark.json'
 
 let rows: typeof benchmarkData | undefined
@@ -41,7 +51,13 @@ const taskKeys = Object.keys(tasks) as Task[]
 let scene: RobotScene | undefined
 let currentArm = '',
   version = 0
-let frames: ReturnType<typeof simulate> = []
+let runs: Runs = []
+let multi = false
+let selected: string[] = []
+const metric = () => sel('metric').value as Metric
+const primary = () => sel('method').value
+const active = () => runs.find((r) => r.method === primary())!
+const trails = new Group()
 let index = 0,
   playing = false,
   at = 0,
@@ -49,22 +65,18 @@ let index = 0,
 const refLine = new Line(
   new BufferGeometry(),
   new LineDashedMaterial({
-    color: 0x3057df,
+    color: 0x526178,
     dashSize: 0.012,
     gapSize: 0.004,
     depthTest: false,
   }),
 )
-const trail = new Line(
-  new BufferGeometry(),
-  new LineBasicMaterial({ color: 0xf46a20, depthTest: false }),
-)
 const dot = new Mesh(
   new SphereGeometry(0.009),
-  new MeshBasicMaterial({ color: 0x3057df, depthTest: false }),
+  new MeshBasicMaterial({ color: 0x526178, depthTest: false }),
 )
 refLine.renderOrder = 2
-trail.renderOrder = 3
+
 dot.renderOrder = 4
 
 async function showModel() {
@@ -84,7 +96,7 @@ async function showModel() {
       return
     }
     scene = next
-    next.scene.add(refLine, trail, dot)
+    next.scene.add(refLine, trails, dot)
     el('loading').hidden = true
     camera()
     render(index)
@@ -119,54 +131,170 @@ function setSpace(joint: boolean, t?: Task, m?: string) {
   )
   sel('task').value = t ?? (joint ? 'movej' : 'eight')
   sel('method').value = m ?? (joint ? 'ff' : 'dls')
+  selected = [primary(), ...experiments[primary()][1]]
   el('joint').classList.toggle('active', joint)
   el('cart').classList.toggle('active', !joint)
 }
+
+function mode(enabled: boolean) {
+  multi = enabled
+  el('single').classList.toggle('active', !multi)
+  el('multi').classList.toggle('active', multi)
+  el('multiPanel').hidden = !multi
+  el('singlePanel').hidden = multi
+  if (!selected.includes(primary()))
+    selected = [primary(), ...experiments[primary()][1]]
+}
+
+function choices() {
+  if (!multi) return
+  const available = methods(isJoint(task()))
+  el('all').textContent =
+    available.length === selected.length ? '仅保留当前' : '全选'
+  el('choices').innerHTML = available
+    .map(
+      (m) =>
+        `<label><input type="checkbox" value="${m}" style="accent-color:${color(m)}" ${selected.includes(m) ? 'checked' : ''} ${selected.length === 1 && selected[0] === m ? 'disabled' : ''}>${guide[m][0]}</label>`,
+    )
+    .join('')
+}
+el('choices').onchange = (e) => {
+  const box = e.target as HTMLInputElement
+  selected = box.checked
+    ? [...selected, box.value]
+    : selected.filter((m) => m !== box.value)
+  if (!selected.includes(primary())) sel('method').value = selected[0]
+  rebuild(false)
+  el('choices')
+    .querySelector<HTMLInputElement>('input[value="' + box.value + '"]')
+    ?.focus({ preventScroll: true })
+}
+el('all').onclick = () => {
+  const ids = methods(isJoint(task()))
+  selected = ids.length === selected.length ? [primary()] : ids.slice()
+  rebuild(false)
+}
+el('multi').onclick = () => {
+  mode(true)
+  rebuild(false)
+}
+el('single').onclick = () => {
+  mode(false)
+  rebuild(false)
+}
+
+function focusRun(m: string) {
+  sel('method').value = m
+  el('note').textContent = guide[m][2]
+  const read = el('read') as HTMLAnchorElement
+  read.href = '#guide/' + m
+  read.textContent = guide[m][0] + ' · 推导与参数 →'
+  el('activeName').innerHTML =
+    `<i style="border-color:${color(m)}"></i>${guide[m][0]}`
+  trails.children.forEach(
+    (path) => (path.renderOrder = path.name === m ? 3 : 1),
+  )
+  document.querySelectorAll<HTMLElement>('[data-run]').forEach((btn) => {
+    btn.setAttribute('aria-pressed', String(btn.dataset.run === m))
+  })
+  render(index)
+}
+const precise = (n: number) => (n > 0 && n < 0.0005 ? '<0.001' : n.toFixed(3))
+
+function summary() {
+  const key = metric()
+  el('unit').textContent = unit(key, task())
+  el('series').innerHTML = runs
+    .map(
+      (r) =>
+        `<button data-run="${r.method}" style="--trace:${r.color}">${guide[r.method][0]}</button>`,
+    )
+    .join('')
+  el('summary').innerHTML =
+    `<table><thead><tr><th>算法</th><th>当前</th><th>RMS</th><th>峰值</th><th>终值</th><th>触限占比</th></tr></thead><tbody>${runs
+      .map((r) => {
+        const a = stats(r.values[key])
+        return `<tr><td><button class="link" data-run="${r.method}" style="color:${r.color}">${guide[r.method][0]}</button></td><td id="value-${r.method}"></td><td>${precise(a.rms)}</td><td>${precise(a.peak)}</td><td>${precise(a.final)}</td><td>${r.limited.toFixed(1)}%</td></tr>`
+      })
+      .join('')}</tbody></table>`
+  document
+    .querySelectorAll<HTMLButtonElement>('[data-run]')
+    .forEach((btn) => (btn.onclick = () => focusRun(btn.dataset.run!)))
+  const messages = []
+  if (input('log').checked)
+    messages.push(
+      '对数轴底线为 0.001，小于此值的点贴底显示。表格与 CSV 按原始数据计算。',
+    )
+  if (runs.length > 1)
+    messages.push('点击算法名切换三维机械臂，所有轨迹共用时间轴。')
+  if (key === 'speed' || key === 'accel')
+    messages.push('每拍取各关节指令的最大绝对值。')
+  if (runs.some((r) => r.method === 'mpc'))
+    messages.push('MPC 预瞄 200 ms，可在目标跳变前动作。')
+  if (
+    task() === 'step' &&
+    runs.some((r) => r.method === 'ff') &&
+    runs.some((r) => r.method === 'p')
+  )
+    messages.push('阶跃参考速度为零，P 和前馈曲线重合。')
+  el('caveat').textContent = messages.join('')
+  focusRun(primary())
+}
+sel('metric').onchange = input('log').onchange = summary
+
 function rebuild(reset = true) {
-  const m = sel('method').value
   if (reset) {
     index = 0
-    play(false)
     at = 0
+    play(false)
   }
-  frames = simulate(arm(), task(), m, cfg)
-  el('note').textContent = guide[m][2]
+  choices()
+  runs = compare(arm(), task(), multi ? selected : [primary()], cfg)
+  const frames = active().frames
+  const pose = task() === 'pose'
+  sel('metric').querySelector<HTMLOptionElement>(
+    'option[value="angle"]',
+  )!.disabled = !pose
+  if (!pose && metric() === 'angle') sel('metric').value = 'error'
   el('model').textContent = sel('arm').selectedOptions[0].textContent
-  el('unit').textContent = isJoint(task()) ? 'mrad' : 'mm'
-  const err = frames.map((f) => f.error)
-  const rms = Math.sqrt(err.reduce((s, x) => s + x * x, 0) / err.length)
-  const stats = [
-    ['当前', '<span id="err"></span>'],
-    ['全程 RMS', fmt(rms)],
-    ['峰值', fmt(Math.max(...err))],
-    ['触限占比', (frames.filter((f) => f.limited).length / 5).toFixed(1) + '%'],
-  ]
-  if (task() === 'pose') stats.push(['姿态误差', '<span id="angle"></span>'])
-  el('stats').innerHTML = stats
-    .map(([s, v]) => '<div>' + s + '<strong>' + v + '</strong></div>')
-    .join('')
-  for (const path of [refLine, trail]) {
-    path.geometry.dispose()
-    path.geometry = new BufferGeometry().setFromPoints(
-      frames.map((f) => new Vector3(...(path === refLine ? f.target : f.p))),
-    )
-  }
+  refLine.geometry.dispose()
+  refLine.geometry = new BufferGeometry().setFromPoints(
+    frames.map((f) => new Vector3(...f.target)),
+  )
   refLine.computeLineDistances()
   refLine.visible = task() !== 'step'
+  for (const child of trails.children) {
+    const line = child as Line<BufferGeometry, LineBasicMaterial>
+    line.geometry.dispose()
+    line.material.dispose()
+  }
+  trails.clear()
+  for (const run of runs) {
+    const geometry = new BufferGeometry().setFromPoints(
+      run.frames.map((f) => new Vector3(...f.p)),
+    )
+    const line = new Line(
+      geometry,
+      new LineBasicMaterial({ color: run.color, depthTest: false }),
+    )
+    line.name = run.method
+    trails.add(line)
+  }
   if (reset) camera()
-  render(reset ? 0 : index)
+  summary()
   void showModel()
 }
 function render(i: number) {
   index = i
-  const f = frames[i]
+  const f = active().frames[i]
   scene?.setQ(f.q)
   dot.position.set(f.target[0], f.target[1], f.target[2])
-  trail.geometry.setDrawRange(0, i + 1)
+  for (const path of trails.children)
+    (path as Line).geometry.setDrawRange(0, i + 1)
   el('xyz').textContent =
     'TCP  ' + f.p.map((x) => (1000 * x).toFixed(1)).join(' / ') + ' mm'
-  el('err').textContent = fmt(f.error)
-  if (el('angle')) el('angle').textContent = fmt(f.angle) + '°'
+  for (const r of runs)
+    el('value-' + r.method).textContent = precise(r.values[metric()][i])
   input('time').value = String(i)
   el('stamp').textContent = fmt(f.t) + ' / 5 s'
   draw()
@@ -175,7 +303,7 @@ const plot = el('plot') as HTMLCanvasElement
 function draw() {
   const w = plot.clientWidth,
     h = plot.clientHeight
-  if (!w || !frames.length) return
+  if (!w || !runs.length) return
   const d = Math.min(devicePixelRatio, 2)
   if (plot.width !== Math.round(w * d) || plot.height !== Math.round(h * d)) {
     plot.width = Math.round(w * d)
@@ -184,34 +312,61 @@ function draw() {
   const ctx = plot.getContext('2d')!
   ctx.setTransform(d, 0, 0, d, 0, 0)
   ctx.clearRect(0, 0, w, h)
-  const peak = Math.max(0.01, ...frames.map((f) => f.error))
+  const lines = runs
+    .map((r) => ({ ...r, y: r.values[metric()] }))
+    .sort(
+      (a, b) => Number(a.method === primary()) - Number(b.method === primary()),
+    )
+  const peak = Math.max(0.001, ...lines.map((r) => Math.max(...r.y)))
   const x = (i: number) => 47 + ((w - 62) * i) / 500
-  const y = (v: number) => h - 23 - ((h - 39) * v) / peak
+  const log = input('log').checked
+  const top = Math.max(-2, Math.ceil(Math.log10(peak)))
+  const ratio = (v: number) =>
+    log ? (Math.log10(Math.max(0.001, v)) + 3) / (top + 3) : v / peak
+  const y = (v: number) => h - 23 - (h - 39) * ratio(v)
+  const ticks = log
+    ? Array.from({ length: top + 4 }, (_, i) => 10 ** (i - 3))
+    : [0, peak / 2, peak]
   ctx.font = '11px Consolas, monospace'
   ctx.fillStyle = '#667893'
   ctx.textAlign = 'right'
-  for (const v of [0, peak / 2, peak]) {
-    ctx.fillText(v === 0 ? '0' : fmt(v), 40, y(v) + 3)
+  for (const v of ticks) {
+    ctx.fillText(
+      log
+        ? String(v)
+        : v === 0
+          ? '0'
+          : peak < 0.1
+            ? v.toFixed(3)
+            : peak > 999
+              ? v.toFixed(0)
+              : fmt(v),
+      40,
+      y(v) + 3,
+    )
     ctx.fillStyle = '#e7ecf4'
     ctx.fillRect(47, y(v), w - 62, 1)
     ctx.fillStyle = '#667893'
   }
   ctx.textAlign = 'center'
   for (let i = 0; i <= 5; i++) ctx.fillText(i + 's', x(i * 100), h - 5)
-  ctx.beginPath()
-  frames.forEach((f, i) => ctx.lineTo(x(i), y(f.error)))
-  ctx.strokeStyle = '#3057df'
-  ctx.lineWidth = 2
-  ctx.stroke()
-  ctx.lineTo(x(500), y(0))
-  ctx.lineTo(x(0), y(0))
-  ctx.fillStyle = '#3057df12'
-  ctx.fill()
-  ctx.fillStyle = '#f26b27'
+
+  ctx.fillStyle = '#697d99'
   ctx.fillRect(x(index), 12, 1, h - 35)
-  ctx.beginPath()
-  ctx.arc(x(index), y(frames[index].error), 4, 0, Math.PI * 2)
-  ctx.fill()
+  for (const line of lines) {
+    const focused = line.method === primary()
+    ctx.beginPath()
+    line.y.forEach((value, i) => ctx.lineTo(x(i), y(value)))
+    ctx.strokeStyle = line.color
+    ctx.lineWidth = focused ? 2.4 : 1.7
+    ctx.setLineDash(focused ? [] : [5, 3])
+    ctx.stroke()
+    ctx.fillStyle = line.color
+    ctx.beginPath()
+    ctx.arc(x(index), y(line.y[index]), focused ? 4 : 3, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  ctx.setLineDash([])
 }
 new ResizeObserver(draw).observe(plot)
 function play(go: boolean) {
@@ -253,7 +408,11 @@ plot.onclick = (e) =>
     ),
   )
 el('camera').onclick = camera
-for (const id of ['arm', 'task', 'method']) el(id).onchange = () => rebuild()
+for (const id of ['arm', 'task']) el(id).onchange = () => rebuild()
+sel('method').onchange = () => {
+  selected = [primary(), ...experiments[primary()][1]]
+  rebuild()
+}
 for (const id of ['joint', 'cart'])
   el(id).onclick = () => {
     setSpace(id === 'joint')
@@ -300,49 +459,24 @@ el('reset').onclick = () => {
   rebuild()
 }
 el('export').onclick = () => {
-  const names = (p: string) => frames[0].q.map((_, i) => p + (i + 1))
-  const header = [
-    't_s',
-    ...names('q_rad_'),
-    ...names('cmd_rad_'),
-    'x_m',
-    'y_m',
-    'z_m',
-    'ref_x_m',
-    'ref_y_m',
-    'ref_z_m',
-    'error_' + el('unit').textContent,
-    'angle_deg',
-    'limited',
-  ]
-  const csv = [
-    header,
-    ...frames.map((f) => [
-      f.t,
-      ...f.q,
-      ...f.cmd,
-      ...f.p,
-      ...f.target,
-      f.error,
-      f.angle,
-      +f.limited,
-    ]),
-  ]
-    .map((r) => r.join(','))
-    .join('\n')
+  const csv = exportCSV(runs, arm(), task(), cfg)
   const a = document.createElement('a')
-  a.download = [arm(), task(), sel('method').value].join('-') + '.csv'
+  a.download =
+    [arm(), task(), runs.map((r) => r.method).join('-')].join('-') + '.csv'
   a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }))
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 1000)
 }
 
-function demo(m: string, t: Task, a: Arm) {
+function demo(m: string, t: Task, a: Arm, compareAll = false) {
   sel('arm').value = a
   setSpace(isJoint(t), t, m)
+  mode(compareAll)
+  sel('metric').value = 'error'
   Object.assign(cfg, defaults)
   sliders()
-  location.hash = 'lab'
+  input('log').checked = false
+  if (!compareAll) location.hash = 'lab'
   rebuild()
 }
 function handbook() {
@@ -362,19 +496,11 @@ function handbook() {
         math +
         '</code><p>' +
         desc +
-        '</p><button class="link">演练此方法 →</button>'
+        '</p><div class="line"><a class="more" href="#guide/' +
+        m +
+        '">推导与参数 →</a><button class="link">单独演练</button></div>'
       article.querySelector('button')!.onclick = () =>
-        demo(
-          m,
-          joint
-            ? m === 'mpc'
-              ? 'step'
-              : 'bias'
-            : m === 'adaptive'
-              ? 'singular'
-              : 'eight',
-          arm(),
-        )
+        demo(m, experiments[m][0], arm())
       group.appendChild(article)
     }
     el('chapters').append(title, group)
@@ -441,23 +567,52 @@ async function benchmark() {
 sel('bArm').innerHTML = sel('arm').innerHTML
 sel('bTask').innerHTML = options(tasks)
 sel('bArm').onchange = sel('bTask').onchange = benchmark
-function route() {
-  const page = ['guide', 'bench'].includes(location.hash.slice(1))
-    ? location.hash.slice(1)
-    : 'lab'
-  for (const id of ['lab', 'guide', 'bench']) el(id).hidden = id !== page
+async function route() {
+  const hash = location.hash.slice(1)
+  const id = hash.split('/')[1]
+  const detail = hash.startsWith('guide/') && Object.hasOwn(experiments, id)
+  const page = detail
+    ? 'lesson'
+    : ['guide', 'bench'].includes(hash)
+      ? hash
+      : 'lab'
+  for (const section of ['lab', 'guide', 'bench', 'lesson'])
+    el(section).hidden = section !== page
   document
     .querySelectorAll('nav a')
     .forEach((a) =>
-      a.classList.toggle('active', a.getAttribute('href') === '#' + page),
+      a.classList.toggle(
+        'active',
+        a.getAttribute('href') === '#' + (detail ? 'guide' : page),
+      ),
     )
   if (page !== 'lab') play(false)
+  if (hash.startsWith('compare/') && Object.hasOwn(experiments, id)) {
+    const model =
+      id === 'pinv'
+        ? 'sr3'
+        : id === 'weighted' || id === 'null'
+          ? 'panda'
+          : arm()
+    demo(id, experiments[id][0], model, true)
+  }
+  if (detail) {
+    el('lesson').textContent = '正在加载推导…'
+    const { lessonHTML } = await import('./lesson')
+    if (location.hash !== '#' + hash) return
+    el('lesson').innerHTML = lessonHTML(id)
+    const [t] = experiments[id]
+    el('tryOne').onclick = () => demo(id, t, arm())
+    el('tryPair').onclick = el('tryAgain').onclick = () => {
+      location.hash = 'compare/' + id
+    }
+  }
   if (page === 'bench') {
     sel('bArm').value = arm()
     sel('bTask').value = task()
     benchmark()
   }
-  if (page === 'lab' && !frames.length) rebuild()
+  if (page === 'lab' && !runs.length) rebuild()
   window.scrollTo(0, 0)
 }
 window.onhashchange = route

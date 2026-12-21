@@ -86,6 +86,26 @@ try {
   })
   assert.equal(csv.split('\n').length, 502)
   assert.ok(csv.startsWith('t_s,q_rad_1'))
+  await page.click('#multi')
+  await page.click('#all')
+  assert.equal((await page.$$('#summary tbody tr')).length, 6)
+  await seek(189)
+  await page.click('#series [data-run="ff"]')
+  assert.equal(await page.$eval('#time', (x) => x.value), '189')
+  assert.equal(await page.$eval('#method', (x) => x.value), 'ff')
+  await page.click('#choices input[value="ff"]')
+  assert.notEqual(await page.$eval('#method', (x) => x.value), 'ff')
+  const count = await page.evaluate(async () => {
+    let blob
+    const create = URL.createObjectURL
+    URL.createObjectURL = (b) => {
+      blob = b
+      return create(b)
+    }
+    document.querySelector('#export').click()
+    return (await blob.text()).split('\n').length
+  })
+  assert.equal(count, 1 + 5 * 501)
   await page.click('#compare')
   await page.waitForSelector('#rows button', { visible: true })
   assert.equal((await page.$$('#rows tr')).length, 6)
@@ -94,6 +114,27 @@ try {
   await page.click('nav a[href="#guide"]')
   await page.waitForSelector('article button', { visible: true })
   assert.equal((await page.$$('article')).length, 13)
+  await page.click('article a[href="#guide/mpc"]')
+  await page.waitForSelector('.paper .katex-display', { visible: true })
+  await page.evaluate(() => document.fonts.ready)
+  await page.screenshot({ path: join(tmpdir(), 'armpos-mpc.png') })
+  await page.click('#tryPair')
+  await page.waitForSelector('#lab', { visible: true })
+  assert.equal((await page.$$('#summary tbody tr')).length, 3)
+  assert.equal(await page.$eval('#task', (x) => x.value), 'step')
+  await page.select('#task', 'movej')
+  await page.click('#log')
+  assert.ok(
+    await page.$eval('#caveat', (e) => e.textContent.includes('对数轴')),
+  )
+  await seek(238)
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await page.screenshot({
+    path: join(tmpdir(), 'armpos-comparison.png'),
+    fullPage: true,
+  })
+  await page.click('nav a[href="#guide"]')
+  await page.waitForSelector('article button', { visible: true })
   await page.click('article button')
   await page.waitForSelector('#lab', { visible: true })
   await page.setViewport({ width: 390, height: 844, isMobile: true })
@@ -106,6 +147,26 @@ try {
   await page.evaluate(() => window.scrollTo(0, 0))
   await page.screenshot({
     path: join(tmpdir(), 'armpos-mobile.png'),
+    fullPage: true,
+  })
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  )
+  await page.click('#multi')
+  await page.click('#all')
+  assert.equal((await page.$$('#series button')).length, 7)
+  await page.select('#task', 'pose')
+  await page.select('#metric', 'angle')
+  assert.equal(await page.$eval('#unit', (x) => x.textContent), '°')
+  await page.select('#task', 'line')
+  assert.equal(await page.$eval('#metric', (x) => x.value), 'error')
+  await page.click('#read')
+  await page.waitForSelector('.paper .katex-display', { visible: true })
+  await page.evaluate(() => document.fonts.ready)
+  await page.screenshot({
+    path: join(tmpdir(), 'armpos-lesson-mobile.png'),
     fullPage: true,
   })
   assert.ok(

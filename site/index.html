@@ -37,7 +37,7 @@
                 <div id="loading">加载机械臂模型…</div>
                 <div class="legend">
                   <span id="model"></span>
-                  <div><i></i>参考路径 <i class="orange"></i>实际轨迹</div>
+                  <div><i></i>参考路径 <span id="activeName"></span></div>
                 </div>
                 <button class="subtle" id="camera">重置视角</button>
                 <span id="xyz"></span>
@@ -64,14 +64,23 @@
             </div>
             <div class="card chart">
               <div class="line">
-                <h2>跟踪误差 <small id="unit"></small></h2>
-                <button class="link" id="export">导出 CSV ↓</button>
+                <div>
+                  <select id="metric" aria-label="曲线指标">
+                    <option value="error">跟踪误差</option>
+                    <option value="speed">最大指令速度</option>
+                    <option value="accel">最大指令加速度</option>
+                    <option value="angle">姿态误差</option>
+                  </select>
+                  <small id="unit"></small>
+                </div>
+                <label class="scale"
+                  ><input id="log" type="checkbox" /> 对数轴</label
+                ><button class="link" id="export">导出 CSV ↓</button>
               </div>
-              <div class="stats" id="stats"></div>
-              <canvas
-                id="plot"
-                aria-label="随时间变化的位置误差，点击跳转"
-              ></canvas>
+              <div id="series"></div>
+              <canvas id="plot" aria-label="指标随时间变化，点击跳转"></canvas>
+              <div id="summary" class="scroll"></div>
+              <div id="caveat"></div>
             </div>
           </div>
           <aside class="card">
@@ -90,13 +99,25 @@
               ><button id="cart">笛卡尔空间</button>
             </div>
             <label>参考轨迹<select id="task"></select></label>
-            <label>控制算法<select id="method"></select></label>
+            <div class="seg" aria-label="实验模式">
+              <button id="single" class="active">单算法</button
+              ><button id="multi">多算法对比</button>
+            </div>
+            <div id="singlePanel">
+              <label>控制算法<select id="method"></select></label>
+            </div>
+            <div id="multiPanel" hidden>
+              <div class="line">
+                <small>勾选算法 · 共享下方参数</small
+                ><button class="link" id="all">全选</button>
+              </div>
+              <div id="choices"></div>
+            </div>
             <div id="note"></div>
+            <a id="read" class="more"></a>
             <hr />
             <div id="sliders"></div>
-            <a class="more" href="#bench" id="compare"
-              >对比同一任务下的算法 →</a
-            >
+            <a class="more" href="#bench" id="compare">查看默认参数基准 →</a>
           </aside>
         </div>
       </section>
@@ -106,10 +127,11 @@
           <span class="tag">13 种控制方法</span>
         </div>
         <p>
-          每个周期根据参考轨迹和控制器状态求出关节指令速度，再经过限幅、离散积分，输出绝对关节位置。点击任意算法，进入可调参的三维演练场。
+          每个周期根据参考轨迹和控制器状态求出关节指令速度，再经过限幅、离散积分，输出绝对关节位置。选择方法查看推导、参数与适用场景，或从详情页直接开始对比实验。
         </p>
         <div id="chapters"></div>
       </section>
+      <section id="lesson" hidden></section>
       <section id="bench" hidden>
         <div class="title">
           <h1>基准测试</h1>
