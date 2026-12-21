@@ -719,12 +719,15 @@ async function route() {
   const hash = location.hash.slice(1)
   const id = hash.split('/')[1]
   const detail = hash.startsWith('guide/') && Object.hasOwn(experiments, id)
-  const page = detail
-    ? 'lesson'
-    : ['guide', 'bench'].includes(hash)
-      ? hash
-      : 'lab'
-  for (const section of ['lab', 'guide', 'bench', 'lesson'])
+  const isQA = hash === 'qa' || hash.startsWith('qa/')
+  const page = isQA
+    ? 'qa'
+    : detail
+      ? 'lesson'
+      : ['guide', 'bench'].includes(hash)
+        ? hash
+        : 'lab'
+  for (const section of ['lab', 'guide', 'bench', 'lesson', 'qa'])
     el(section).hidden = section !== page
   document
     .querySelectorAll('nav a')
@@ -743,6 +746,12 @@ async function route() {
           ? 'panda'
           : arm()
     demo(id, experiments[id][0], model, true)
+  }
+  if (isQA) {
+    el('qa').textContent = '正在加载运控问答…'
+    const { showQA } = await import('./qa')
+    if (location.hash !== '#' + hash) return
+    showQA(el('qa'), hash.split('/').slice(1))
   }
   if (detail) {
     el('lesson').textContent = '正在加载推导…'

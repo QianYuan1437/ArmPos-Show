@@ -796,7 +796,7 @@ th:first-child {
   color: var(--accent);
   font-weight: 600;
 }
-.paper p > .katex {
+:is(.paper, #qa) p > .katex {
   font-size: 1.08em;
   max-width: 100%;
   display: inline-block;
@@ -1058,5 +1058,29 @@ th:first-child {
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;
+  }
+}
+
+@media (max-width: 480px) {
+  .bar {
+    height: auto;
+    flex-direction: column;
+    align-items: stretch;
+    padding-top: 11px;
+    gap: 6px;
+  }
+  .brand {
+    align-self: center;
+  }
+  nav {
+    justify-content: space-between;
+    padding-bottom: 6px;
+  }
+  nav a {
+    flex: 1;
+    text-align: center;
+    white-space: nowrap;
+    padding: 10px 2px;
+    font-size: 13px;
   }
 }

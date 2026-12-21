@@ -1,12 +1,35 @@
 # ArmPos-Show · 机械臂运动层位置控制
 
-[多算法同轨迹对比](https://qianyuan1437.github.io/ArmPos-Show/#compare/p) · [三维演练场](https://qianyuan1437.github.io/ArmPos-Show/) · [算法手册](https://qianyuan1437.github.io/ArmPos-Show/#guide) · [基准测试](https://qianyuan1437.github.io/ArmPos-Show/#bench) · [数学模型与复现协议](docs/methods.md)
+[多算法同轨迹对比](https://qianyuan1437.github.io/ArmPos-Show/#compare/p) · [三维演练场](https://qianyuan1437.github.io/ArmPos-Show/) · [算法手册](https://qianyuan1437.github.io/ArmPos-Show/#guide) · [运控问答](https://qianyuan1437.github.io/ArmPos-Show/#qa) · [基准测试](https://qianyuan1437.github.io/ArmPos-Show/#bench) · [数学模型与复现协议](docs/methods.md)
 
 在 Franka Panda（7 轴）和珞石 xMate SR3-C（6 轴）上对比 **13 种位置控制方法**。每个控制周期接收实测关节角与参考轨迹，返回下一周期的**绝对关节位置指令** `q_cmd`，单位为 rad。笛卡尔位置和位姿任务也经运动学映射到同一接口。
 
 本项目沿用 [RC-Show](https://github.com/QianYuan1437/RC-Show) 的双臂模型、统一任务和在线演练思路。Python 与浏览器分别计算闭环，使用同一组运动学参数。仿真用一阶位置伺服近似机器人内部跟踪响应，不计算力矩、接触力或刚体动力学。无需 GPU。
 
 [![Panda 跟踪 MoveJ 时 P、速度前馈与 MPC 的对数误差曲线及同步指标](docs/comparison.png)](https://qianyuan1437.github.io/ArmPos-Show/#compare/p)
+
+## 运控知识问答
+
+[进入问答](https://qianyuan1437.github.io/ArmPos-Show/#qa) · [公式速览](https://qianyuan1437.github.io/ArmPos-Show/#qa/map) · [待复习](https://qianyuan1437.github.io/ArmPos-Show/#qa/review)
+
+参考 [Q2A2Control](https://github.com/QianYuan1437/Q2A2Control) 的先修顺序和折叠自测形式，围绕本项目的控制器与仿真实验编写了 8 章 64 题。L1 检查基本概念，L2 侧重推导、估算和排障。先口述思路，展开后核对答案与易错点。遇到陌生概念可回到先修题，也可进入算法手册和演练场。
+
+| 章节 | 可以尝试的问题 |
+| --- | --- |
+| [01 位置伺服与采样](https://qianyuan1437.github.io/ArmPos-Show/#qa/A) | 为什么位置接口的控制律中还有速度？ |
+| [02 路径与时间规划](https://qianyuan1437.github.io/ArmPos-Show/#qa/B) | 段时长减半，峰值加速度如何变化？ |
+| [03 反馈与前馈](https://qianyuan1437.github.io/ArmPos-Show/#qa/C) | 速度饱和时，哪些轴该暂停积分？ |
+| [04 滑模与预测控制](https://qianyuan1437.github.io/ArmPos-Show/#qa/D) | MPC 为什么在阶跃之前就动作？ |
+| [05 末端运动与雅可比](https://qianyuan1437.github.io/ArmPos-Show/#qa/E) | 姿态权重如何影响速度分配？ |
+| [06 奇异性与阻尼](https://qianyuan1437.github.io/ArmPos-Show/#qa/F) | 怎样区分截断伪逆和阻尼最小二乘？ |
+| [07 冗余与关节约束](https://qianyuan1437.github.io/ArmPos-Show/#qa/G) | 逐轴裁剪与有界 QP 有何差别？ |
+| [08 实验分析与排障](https://qianyuan1437.github.io/ArmPos-Show/#qa/H) | 触限多的算法一定更差吗？ |
+
+例如，先做 [D3 预瞄题](https://qianyuan1437.github.io/ArmPos-Show/#qa/D3)，算出阶跃进入预测窗口的时间，再点击「对比实验」验证。搜索会跨章节匹配题目、算法和答案，多个词用空格分隔。选择学习层次后可在匹配结果中连续抽题。
+
+每题可标记「已掌握」或「待复习」，再次点击同一标记即可取消。进度保存在当前浏览器的本地存储中，清除站点数据会移除进度。题库见 [questions.json](site/src/questions.json)，稳定题号用于先修链接与学习进度。
+
+[![运控问答中的先修顺序、公式和自测标记](docs/qa.png)](https://qianyuan1437.github.io/ArmPos-Show/#qa)
 
 ## 自己设计一次实验
 
@@ -96,6 +119,6 @@ npm run dev
 ## 代码与许可
 
 - [armpos/](armpos/) 包含运动学、轨迹、控制器、指令限制和基准运行器。
-- [site/src/](site/src/) 包含 TypeScript 闭环、三维视图和算法手册。
+- [site/src/](site/src/) 包含 TypeScript 闭环、三维视图、算法手册和运控问答。
 - [tests/](tests/) 与 [site/test/](site/test/) 分别验证参考模型、约束、跟踪行为、跨语言指标和浏览器交互。
 - 代码采用 [MIT](LICENSE)。机器人参数、网格及参考代码的来源与许可见 [NOTICE.md](NOTICE.md)。

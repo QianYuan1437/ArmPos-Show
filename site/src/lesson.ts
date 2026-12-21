@@ -1,6 +1,4 @@
-import MarkdownIt from 'markdown-it'
-import katex from 'katex'
-import 'katex/dist/katex.min.css'
+import { md } from './markdown'
 import { guide } from './guide'
 import { cart, joints, labTasks } from './engine'
 import { experiments } from './experiments'
@@ -10,32 +8,6 @@ const pages = import.meta.glob('../../docs/theory/*.md', {
   import: 'default',
   eager: true,
 }) as Record<string, string>
-const md = new MarkdownIt()
-// Parse dollar-delimited math before Markdown consumes TeX escapes.
-md.inline.ruler.before('escape', 'math_inline', (state, silent) => {
-  const start = state.pos
-  if (state.src[start] !== '$') return false
-  const end = state.src.indexOf('$', start + 1)
-  if (end <= start + 1 || end >= state.posMax) return false
-  const tex = state.src.slice(start + 1, end)
-  if (tex.includes('\n')) return false
-  if (!silent) state.push('math_inline', 'math', 0).content = tex
-  state.pos = end + 1
-  return true
-})
-md.renderer.rules.math_inline = (tokens, i) =>
-  katex.renderToString(tokens[i].content)
-const original = md.renderer.rules.fence!
-md.renderer.rules.fence = (tokens, i, opts, env, renderer) => {
-  const block = tokens[i]
-  return block.info.trim() === 'math'
-    ? katex.renderToString(block.content, {
-        displayMode: true,
-        throwOnError: true,
-      })
-    : original(tokens, i, opts, env, renderer)
-}
-
 export function lessonHTML(m: string) {
   const [task, others] = experiments[m]
   const isJoint = joints.includes(m)
@@ -58,6 +30,6 @@ export function lessonHTML(m: string) {
  <details><summary>符号与共同参数</summary><p>${params} v 是待积分的关节指令速度。每 10 ms 将其限制在速度、加速度和制动区间内，累加为绝对位置指令 c。伺服模型按一阶响应更新 q。</p><p>各算法独立设置增益和专用系数。伺服时间常数、速度比例和加速度上限由同场算法共享。下表为初始值。理论分析中的理想模型用于解释趋势，仿真还包含限幅与滞后。</p></details>
  ${text}
  <div class="pair"><p>${[m, ...others].map((id) => guide[id][0]).join(' · ')}</p><button class="primary" id="tryAgain">在同一轨迹上对比 →</button></div>
- <div class="links"><a href="https://github.com/QianYuan1437/ArmPos-Show/blob/main/armpos/control.py">Python 控制器 ↗</a> · <a href="https://github.com/QianYuan1437/ArmPos-Show/blob/main/site/src/engine.ts">浏览器实现 ↗</a></div>
+ <div class="links"><a href="#qa/method/${m}">相关运控问答 →</a> · <a href="https://github.com/QianYuan1437/ArmPos-Show/blob/main/armpos/control.py">Python 控制器 ↗</a> · <a href="https://github.com/QianYuan1437/ArmPos-Show/blob/main/site/src/engine.ts">浏览器实现 ↗</a></div>
  </div></div>`
 }

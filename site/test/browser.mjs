@@ -1,3 +1,4 @@
+import { checkQA } from './qa-browser.mjs'
 import { PerspectiveCamera, Vector3 } from 'three'
 import puppeteer from 'puppeteer-core'
 import { preview } from 'vite'
@@ -25,6 +26,7 @@ try {
     process.env.SITE_URL ??
     (server = await preview({ preview: { host: '127.0.0.1' } })).resolvedUrls
       .local[0]
+  await checkQA(browser, url)
   const page = await browser.newPage()
   const errors = []
   page.on('pageerror', (e) => {
