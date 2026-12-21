@@ -1,10 +1,20 @@
+import katex from 'katex'
+import 'katex/dist/katex.min.css'
+import '@fontsource-variable/geist'
+import '@fontsource-variable/geist-mono'
+import '@fontsource-variable/noto-sans-sc'
 import './style.css'
+import { Line2 } from 'three/addons/lines/Line2.js'
+import { LineGeometry } from 'three/addons/lines/LineGeometry.js'
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js'
+import { Editor } from './editor'
+import { fields, parameters, type Tuning } from './tuning'
 import {
+  Color,
   Group,
   BufferGeometry,
   Line,
   LineDashedMaterial,
-  LineBasicMaterial,
   Mesh,
   MeshBasicMaterial,
   SphereGeometry,
@@ -13,6 +23,7 @@ import {
 import {
   defaults,
   tasks,
+  labTasks,
   cart,
   joints,
   isJoint,
@@ -47,7 +58,21 @@ const task = () => sel('task').value as Task
 const fmt = (x: number) => x.toFixed(2)
 const methods = (joint: boolean) => (joint ? joints : cart)
 const cfg = { ...defaults }
-const taskKeys = Object.keys(tasks) as Task[]
+let tuning: Tuning = {}
+const end = () => runs[0].frames.length - 1
+const editor = new Editor({
+  scene: () => scene,
+  pause: () => play(false),
+  index: () => index,
+  settings: () => ({ method: primary(), cfg, params: active().params }),
+  refresh: (i, resume = false) => {
+    play(false)
+    index = at = i
+    rebuild(false)
+    play(resume)
+  },
+})
+const taskKeys = Object.keys(labTasks) as Task[]
 let scene: RobotScene | undefined
 let currentArm = '',
   version = 0
@@ -55,9 +80,24 @@ let runs: Runs = []
 let multi = false
 let selected: string[] = []
 const metric = () => sel('metric').value as Metric
+function fill(control: HTMLInputElement) {
+  control.style.setProperty(
+    '--pct',
+    (100 * (+control.value - Number(control.min))) /
+      (Number(control.max) - Number(control.min)) +
+      '%',
+  )
+}
 const primary = () => sel('method').value
 const active = () => runs.find((r) => r.method === primary())!
 const trails = new Group()
+const points = new Group()
+const pointGeometry = new SphereGeometry(0.012, 18, 12)
+const pointMaterial = new MeshBasicMaterial({
+  color: 0xffc571,
+  depthTest: false,
+  fog: false,
+})
 let index = 0,
   playing = false,
   at = 0,
@@ -65,7 +105,8 @@ let index = 0,
 const refLine = new Line(
   new BufferGeometry(),
   new LineDashedMaterial({
-    color: 0x526178,
+    color: 0xc5e8ee,
+    fog: false,
     dashSize: 0.012,
     gapSize: 0.004,
     depthTest: false,
@@ -73,7 +114,7 @@ const refLine = new Line(
 )
 const dot = new Mesh(
   new SphereGeometry(0.009),
-  new MeshBasicMaterial({ color: 0x526178, depthTest: false }),
+  new MeshBasicMaterial({ color: 0xc5e8ee, depthTest: false }),
 )
 refLine.renderOrder = 2
 
@@ -89,6 +130,7 @@ async function showModel() {
   el('loading').textContent = '加载机械臂模型…'
   try {
     const next = await RobotScene.create(el('viewer'), {
+      dark: true,
       assetsUrl: './models/' + currentArm + '/',
     })
     if (stamp !== version) {
@@ -96,7 +138,8 @@ async function showModel() {
       return
     }
     scene = next
-    next.scene.add(refLine, trails, dot)
+    editor.attach(next)
+    next.scene.add(refLine, trails, dot, points)
     el('loading').hidden = true
     camera()
     render(index)
@@ -123,7 +166,7 @@ function camera() {
 function setSpace(joint: boolean, t?: Task, m?: string) {
   sel('task').innerHTML = options(
     Object.fromEntries(
-      taskKeys.filter((x) => isJoint(x) === joint).map((x) => [x, tasks[x]]),
+      taskKeys.filter((x) => isJoint(x) === joint).map((x) => [x, labTasks[x]]),
     ),
   )
   sel('method').innerHTML = options(
@@ -148,6 +191,9 @@ function mode(enabled: boolean) {
 
 function choices() {
   if (!multi) return
+  sel('tuneChoice').innerHTML = options(
+    Object.fromEntries(selected.map((m) => [m, guide[m][0]])),
+  )
   const available = methods(isJoint(task()))
   el('all').textContent =
     available.length === selected.length ? '仅保留当前' : '全选'
@@ -183,8 +229,11 @@ el('single').onclick = () => {
   rebuild(false)
 }
 
+sel('tuneChoice').onchange = () => focusRun(sel('tuneChoice').value)
 function focusRun(m: string) {
+  if (multi) sel('tuneChoice').value = m
   sel('method').value = m
+  tune(m)
   el('note').textContent = guide[m][2]
   const read = el('read') as HTMLAnchorElement
   read.href = '#guide/' + m
@@ -229,14 +278,21 @@ function summary() {
     messages.push('点击算法名切换三维机械臂，所有轨迹共用时间轴。')
   if (key === 'speed' || key === 'accel')
     messages.push('每拍取各关节指令的最大绝对值。')
-  if (runs.some((r) => r.method === 'mpc'))
-    messages.push('MPC 预瞄 200 ms，可在目标跳变前动作。')
+  const predictive = runs.find((r) => r.method === 'mpc')
+  if (predictive)
+    messages.push(
+      'MPC 预瞄 ' +
+        predictive.params.horizon * 10 +
+        ' ms，可在目标跳变前动作。',
+    )
+  if (task() === 'drag' || task() === 'path')
+    messages.push('远端目标可能不可达，请结合终值判断。')
   if (
     task() === 'step' &&
     runs.some((r) => r.method === 'ff') &&
     runs.some((r) => r.method === 'p')
   )
-    messages.push('阶跃参考速度为零，P 和前馈曲线重合。')
+    messages.push('阶跃参考速度为零，相同增益下 P 和前馈曲线重合。')
   el('caveat').textContent = messages.join('')
   focusRun(primary())
 }
@@ -249,7 +305,24 @@ function rebuild(reset = true) {
     play(false)
   }
   choices()
-  runs = compare(arm(), task(), multi ? selected : [primary()], cfg)
+  const trajectory = editor.references(arm(), task())
+  runs = compare(
+    arm(),
+    task(),
+    multi ? selected : [primary()],
+    cfg,
+    tuning,
+    trajectory,
+  )
+  index = Math.min(index, end())
+  at = Math.min(at, end())
+  input('time').max = String(end())
+  editor.syncScene()
+  const mode =
+    task() === 'drag' ? 'dragMode' : trajectory ? 'customMode' : 'preset'
+  for (const id of ['dragMode', 'customMode', 'preset'])
+    el(id).classList.toggle('active', id === mode)
+  el('compare').hidden = !!trajectory
   const frames = active().frames
   const pose = task() === 'pose'
   sel('metric').querySelector<HTMLOptionElement>(
@@ -257,6 +330,15 @@ function rebuild(reset = true) {
   )!.disabled = !pose
   if (!pose && metric() === 'angle') sel('metric').value = 'error'
   el('model').textContent = sel('arm').selectedOptions[0].textContent
+  points.clear()
+  if (task() === 'path' || task() === 'jointPath') {
+    for (const i of editor.arrivals()) {
+      const marker = new Mesh(pointGeometry, pointMaterial)
+      marker.position.fromArray(frames[i].target)
+      marker.renderOrder = 5
+      points.add(marker)
+    }
+  }
   refLine.geometry.dispose()
   refLine.geometry = new BufferGeometry().setFromPoints(
     frames.map((f) => new Vector3(...f.target)),
@@ -264,19 +346,25 @@ function rebuild(reset = true) {
   refLine.computeLineDistances()
   refLine.visible = task() !== 'step'
   for (const child of trails.children) {
-    const line = child as Line<BufferGeometry, LineBasicMaterial>
+    const line = child as Line2
     line.geometry.dispose()
     line.material.dispose()
   }
   trails.clear()
   for (const run of runs) {
-    const geometry = new BufferGeometry().setFromPoints(
-      run.frames.map((f) => new Vector3(...f.p)),
+    const geometry = new LineGeometry().setPositions(
+      run.frames.flatMap((f) => f.p),
     )
-    const line = new Line(
+    const line = new Line2(
       geometry,
-      new LineBasicMaterial({ color: run.color, depthTest: false }),
+      new LineMaterial({
+        color: run.color,
+        linewidth: 2.5,
+        depthTest: false,
+        fog: false,
+      }),
     )
+    line.material.color.lerp(new Color(0xffffff), 0.28)
     line.name = run.method
     trails.add(line)
   }
@@ -289,14 +377,14 @@ function render(i: number) {
   const f = active().frames[i]
   scene?.setQ(f.q)
   dot.position.set(f.target[0], f.target[1], f.target[2])
-  for (const path of trails.children)
-    (path as Line).geometry.setDrawRange(0, i + 1)
+  for (const path of trails.children) (path as Line2).geometry.instanceCount = i
   el('xyz').textContent =
     'TCP  ' + f.p.map((x) => (1000 * x).toFixed(1)).join(' / ') + ' mm'
   for (const r of runs)
     el('value-' + r.method).textContent = precise(r.values[metric()][i])
   input('time').value = String(i)
-  el('stamp').textContent = fmt(f.t) + ' / 5 s'
+  fill(input('time'))
+  el('stamp').textContent = fmt(f.t) + ' / ' + fmt(end() / 100) + ' s'
   draw()
 }
 const plot = el('plot') as HTMLCanvasElement
@@ -318,7 +406,7 @@ function draw() {
       (a, b) => Number(a.method === primary()) - Number(b.method === primary()),
     )
   const peak = Math.max(0.001, ...lines.map((r) => Math.max(...r.y)))
-  const x = (i: number) => 47 + ((w - 62) * i) / 500
+  const x = (i: number) => 47 + ((w - 62) * i) / end()
   const log = input('log').checked
   const top = Math.max(-2, Math.ceil(Math.log10(peak)))
   const ratio = (v: number) =>
@@ -327,8 +415,8 @@ function draw() {
   const ticks = log
     ? Array.from({ length: top + 4 }, (_, i) => 10 ** (i - 3))
     : [0, peak / 2, peak]
-  ctx.font = '11px Consolas, monospace'
-  ctx.fillStyle = '#667893'
+  ctx.font = '11px "Geist Mono Variable", monospace'
+  ctx.fillStyle = '#607178'
   ctx.textAlign = 'right'
   for (const v of ticks) {
     ctx.fillText(
@@ -344,12 +432,17 @@ function draw() {
       40,
       y(v) + 3,
     )
-    ctx.fillStyle = '#e7ecf4'
+    ctx.fillStyle = '#e4eaed'
     ctx.fillRect(47, y(v), w - 62, 1)
-    ctx.fillStyle = '#667893'
+    ctx.fillStyle = '#607178'
   }
   ctx.textAlign = 'center'
-  for (let i = 0; i <= 5; i++) ctx.fillText(i + 's', x(i * 100), h - 5)
+  for (let i = 0; i <= 5; i++)
+    ctx.fillText(
+      +((i * end()) / 500).toFixed(2) + 's',
+      x((i * end()) / 5),
+      h - 5,
+    )
 
   ctx.fillStyle = '#697d99'
   ctx.fillRect(x(index), 12, 1, h - 35)
@@ -372,7 +465,11 @@ new ResizeObserver(draw).observe(plot)
 function play(go: boolean) {
   playing = go
   last = performance.now()
-  el('play').textContent = go ? 'Ⅱ 暂停' : index === 500 ? '▶ 重播' : '▶ 播放'
+  el('play').textContent = go
+    ? 'Ⅱ 暂停'
+    : runs.length && index === end()
+      ? '▶ 重播'
+      : '▶ 播放'
 }
 function seek(i: number) {
   at = i
@@ -380,19 +477,20 @@ function seek(i: number) {
   play(false)
 }
 function tick(now: number) {
+  editor.tick(Math.max(0, now - last) / 1000)
   if (playing) {
     at = Math.min(
-      500,
+      end(),
       at + (Math.max(0, now - last) * parseFloat(sel('rate').value)) / 10,
     )
     if (Math.floor(at) !== index) render(Math.floor(at))
-    if (at === 500) play(false)
+    if (at === end()) play(false)
   }
   last = now
   requestAnimationFrame(tick)
 }
 el('play').onclick = () => {
-  if (index === 500) seek(0)
+  if (index === end()) seek(0)
   play(!playing)
 }
 el('rewind').onclick = () => seek(0)
@@ -402,12 +500,21 @@ plot.onclick = (e) =>
     Math.max(
       0,
       Math.min(
-        500,
-        Math.round(((e.offsetX - 47) / (plot.clientWidth - 62)) * 500),
+        end(),
+        Math.round(((e.offsetX - 47) / (plot.clientWidth - 62)) * end()),
       ),
     ),
   )
 el('camera').onclick = camera
+function chooseTask(t: Task) {
+  if (isJoint(t) !== isJoint(task())) setSpace(isJoint(t))
+  sel('task').value = t
+  rebuild()
+}
+el('dragMode').onclick = () => chooseTask('drag')
+el('customMode').onclick = () =>
+  chooseTask(isJoint(task()) ? 'jointPath' : 'path')
+el('preset').onclick = () => chooseTask(isJoint(task()) ? 'movej' : 'eight')
 for (const id of ['arm', 'task']) el(id).onchange = () => rebuild()
 sel('method').onchange = () => {
   selected = [primary(), ...experiments[primary()][1]]
@@ -419,10 +526,45 @@ for (const id of ['joint', 'cart'])
     rebuild()
   }
 
+let tunerKey = ''
+function tune(m: string) {
+  const key = m + '-' + task()
+  if (tunerKey === key) return
+  tunerKey = key
+  el('tuneTitle').textContent = guide[m][0]
+  el('formula').innerHTML = katex.renderToString(guide[m][1])
+  const host = el('tuners')
+  host.replaceChildren()
+  const params = parameters(m, cfg.gain, tuning[m])
+  for (const [id, [name, , min, max, step, unit]] of Object.entries(
+    fields[m],
+  )) {
+    if (id === 'pose' && task() !== 'pose') continue
+    const label = document.createElement('label')
+    label.innerHTML = `${name}<output></output><input type="range" data-key="${id}" aria-label="${name}" min="${min}" max="${max}" step="${step}" value="${params[id]}">`
+    const control = label.querySelector('input')!
+    const update = () => {
+      fill(control)
+      label.querySelector('output')!.textContent =
+        control.value + (unit ? ' ' + unit : '')
+    }
+    control.oninput = () => {
+      update()
+      tuning[m] = { ...tuning[m], [id]: +control.value }
+      rebuild(false)
+    }
+    update()
+    host.append(label)
+  }
+}
+el('resetMethod').onclick = () => {
+  delete tuning[primary()]
+  tunerKey = ''
+  rebuild(false)
+}
 function sliders() {
   el('sliders').innerHTML = ''
   for (const [id, name, min, max, step, factor, unit] of [
-    ['gain', '控制增益', 1, 20, 1, 1, ''],
     ['lag', '伺服时间常数', 10, 120, 5, 1000, 'ms'],
     ['speed', '关节速度上限', 10, 100, 5, 100, '%'],
     ['accel', '指令加速度上限', 2, 24, 1, 1, 'rad/s²'],
@@ -445,7 +587,9 @@ function sliders() {
       v +
       '">'
     const range = label.querySelector('input')!
+    fill(range)
     range.oninput = () => {
+      fill(range)
       cfg[id] = +range.value / factor
       label.querySelector('output')!.textContent = range.value + ' ' + unit
       rebuild(false)
@@ -454,6 +598,8 @@ function sliders() {
   }
 }
 el('reset').onclick = () => {
+  tuning = {}
+  tunerKey = ''
   Object.assign(cfg, defaults)
   sliders()
   rebuild()
@@ -473,6 +619,8 @@ function demo(m: string, t: Task, a: Arm, compareAll = false) {
   setSpace(isJoint(t), t, m)
   mode(compareAll)
   sel('metric').value = 'error'
+  tuning = {}
+  tunerKey = ''
   Object.assign(cfg, defaults)
   sliders()
   input('log').checked = false
@@ -492,9 +640,9 @@ function handbook() {
       article.innerHTML =
         '<h3>' +
         name +
-        '</h3><code>' +
-        math +
-        '</code><p>' +
+        '</h3><div class="equation">' +
+        katex.renderToString(math, { displayMode: true }) +
+        '</div><p>' +
         desc +
         '</p><div class="line"><a class="more" href="#guide/' +
         m +
@@ -609,9 +757,12 @@ async function route() {
   }
   if (page === 'bench') {
     sel('bArm').value = arm()
-    sel('bTask').value = task()
+    sel('bTask').value =
+      task() in tasks ? task() : isJoint(task()) ? 'movej' : 'eight'
     benchmark()
   }
+  if (['lab/drag', 'lab/path', 'lab/jointPath'].includes(hash))
+    chooseTask(id as Task)
   if (page === 'lab' && !runs.length) rebuild()
   window.scrollTo(0, 0)
 }

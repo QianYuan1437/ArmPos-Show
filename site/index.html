@@ -26,12 +26,30 @@
     <main>
       <section id="lab">
         <div class="title">
-          <h1>机械臂位置控制</h1>
-          <span class="tag">运动层仿真 · 100 Hz</span>
+          <h1>运动控制实验室</h1>
+          <span class="tag"><b></b> 位置伺服 · 100 Hz</span>
         </div>
         <div class="layout">
           <div class="left">
             <div class="card">
+              <div class="toolbar" role="group" aria-label="轨迹模式">
+                <button id="preset">
+                  <svg viewBox="0 0 24 24">
+                    <path d="M3 12c3-11 6-11 9 0s6 11 9 0" /></svg
+                  >预设轨迹</button
+                ><button id="dragMode">
+                  <svg viewBox="0 0 24 24">
+                    <circle cx="12" cy="12" r="7" />
+                    <path d="M12 2v6m0 8v6M2 12h6m8 0h6" /></svg
+                  >拖动目标</button
+                ><button id="customMode">
+                  <svg viewBox="0 0 24 24">
+                    <circle cx="5" cy="17" r="2.5" />
+                    <circle cx="19" cy="6" r="2.5" />
+                    <path d="M5 14C5 3 19 21 19 9" /></svg
+                  >自定义轨迹
+                </button>
+              </div>
               <div class="stage">
                 <div id="viewer"></div>
                 <div id="loading">加载机械臂模型…</div>
@@ -40,7 +58,39 @@
                   <div><i></i>参考路径 <span id="activeName"></span></div>
                 </div>
                 <button class="subtle" id="camera">重置视角</button>
-                <span id="xyz"></span>
+                <div id="readouts">
+                  <span id="xyz"></span><span id="targetReadout" hidden></span>
+                </div>
+              </div>
+              <div id="dragInfo" class="inline" hidden>
+                <span
+                  >拖动彩色轴或中心点，松手后自动收尾。可拖动时间轴，从当前帧重新记录，最多
+                  24 秒。</span
+                ><button class="link" id="clearDrag">清除记录</button>
+              </div>
+              <div id="editor" hidden>
+                <div class="line">
+                  <h2>轨迹编辑</h2>
+                  <div class="tools">
+                    <button class="link" id="pathReset">重置</button
+                    ><button class="link" id="loadPath">导入</button
+                    ><button class="link" id="savePath">保存 JSON</button
+                    ><input type="file" accept=".json" id="filePath" hidden />
+                  </div>
+                </div>
+                <p id="pointHelp"></p>
+                <div class="inline">
+                  <div id="waypoints"></div>
+                  <div class="tools">
+                    <button id="pathPlay">从头播放</button
+                    ><button id="earlier" title="前移">←</button
+                    ><button id="later" title="后移">→</button
+                    ><button id="removePoint">删除</button
+                    ><button id="addPoint">+ 加点</button>
+                  </div>
+                </div>
+                <div id="pointValues"></div>
+                <div id="pathError" role="alert"></div>
               </div>
               <div class="transport">
                 <button id="play" class="primary">▶ 播放</button
@@ -86,7 +136,7 @@
           <aside class="card">
             <div class="line">
               <h2>实验设置</h2>
-              <button class="link" id="reset">恢复默认</button>
+              <button class="link" id="reset">重置参数</button>
             </div>
             <label
               >机械臂<select id="arm">
@@ -108,14 +158,24 @@
             </div>
             <div id="multiPanel" hidden>
               <div class="line">
-                <small>勾选算法 · 共享下方参数</small
+                <small>勾选算法 · 独立调参</small
                 ><button class="link" id="all">全选</button>
               </div>
               <div id="choices"></div>
+              <label>当前调参算法<select id="tuneChoice"></select></label>
             </div>
-            <div id="note"></div>
-            <a id="read" class="more"></a>
+            <div class="tune">
+              <div class="line">
+                <h2 id="tuneTitle"></h2>
+                <button id="resetMethod" class="link">重置本项</button>
+              </div>
+              <div id="formula"></div>
+              <div id="tuners"></div>
+              <div id="note"></div>
+              <a id="read" class="more"></a>
+            </div>
             <hr />
+            <h2>共享伺服参数</h2>
             <div id="sliders"></div>
             <a class="more" href="#bench" id="compare">查看默认参数基准 →</a>
           </aside>

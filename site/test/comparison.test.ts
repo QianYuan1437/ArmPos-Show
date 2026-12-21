@@ -17,6 +17,8 @@ for (const m of [...joints, ...cart]) {
     ])
       expect(html).toContain(text)
     expect(html).not.toContain('katex-error')
+    expect(html).not.toContain('$')
+    expect(html).toMatch(/<p>[^<]*<span class="katex">/)
     const [task, other] = experiments[m]
     expect(
       compare('panda', task, [m, ...other], defaults).length,

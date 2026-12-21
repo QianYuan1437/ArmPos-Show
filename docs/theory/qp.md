@@ -4,7 +4,7 @@
 
 ## 理论推导
 
-设指令速度上限为 V，允许加速度为 A，前一拍速度为 v₋。对每一轴，将速度、加速度和剩余制动距离决定的速度区间取交集，得到下界 l 与上界 b。
+设指令速度上限为 V，允许加速度为 A，前一拍速度为 $v_{k-1}$。对每一轴，将速度、加速度和剩余制动距离决定的速度区间取交集，得到下界 l 与上界 b。
 
 ```math
 \begin{aligned}
@@ -13,7 +13,7 @@ b&=\min(V,v_- + A\Delta t,v_{\rm stop}^{+}).
 \end{aligned}
 ```
 
-若某方向还有距离 d，按最大减速度用 m 拍停下，要求 mΔt v − AΔt²m(m−1)/2 ≤ d。程序据此求制动速度。区间从上拍指令位置推算。居中速度 z 则从实测位置 q 和关节中位 h 计算。
+若某方向还有距离 d，按最大减速度用 m 拍停下，要求 $m\Delta t\,v-A\Delta t^2 m(m-1)/2\le d$。程序据此求制动速度。区间从上拍指令位置推算。居中速度 z 则从实测位置 q 和关节中位 h 计算。
 
 ```math
 \begin{aligned}
@@ -24,7 +24,7 @@ H&=J^\top J+\lambda^2I,\quad g=J^\top u+\lambda^2z.
 \end{aligned}
 ```
 
-H 正定。无活动边界时解 Hv = g。若部分关节被固定在边界，自由轴 F 的方程变为 H_FF v_F = g_F − H_FA v_A。浏览器主动集法反复调整活动轴，使自由轴梯度为零、下界梯度非负、上界梯度非正。Python 用增广矩阵 [J; λI] 和目标 [u; λz] 求解有界最小二乘。
+H 正定。无活动边界时解 $Hv=g$。若部分关节被固定在边界，自由轴 F 的方程变为 $H_{FF}v_F=g_F-H_{FA}v_A$。浏览器主动集法反复调整活动轴，使自由轴梯度为零、下界梯度非负、上界梯度非正。Python 用增广矩阵 $\left[\begin{smallmatrix}J\\\lambda I\end{smallmatrix}\right]$ 和目标 $\left[\begin{smallmatrix}u\\\lambda z\end{smallmatrix}\right]$ 求解有界最小二乘。
 
 ## 参数与调节
 

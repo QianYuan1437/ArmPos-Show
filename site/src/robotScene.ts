@@ -261,12 +261,12 @@ export class RobotScene {
       new THREE.SphereGeometry(0.014, 24, 16),
       new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.3, transparent: true, opacity: 0.85 }),
     )
-    this.target.add(sphere, makeTriad(0.12, 0.004, 0.75))
+    this.target.add(sphere)
     this.target.visible = opts.gizmo ?? false
     this.scene.add(this.target)
     this.gizmo = new TransformControls(camera, renderer.domElement)
-    this.gizmo.setSize(0.85)
-    this.gizmo.setSpace('local')
+    this.gizmo.setSize(0.82)
+    this.gizmo.setSpace('world')
     this.gizmo.attach(this.target)
     this.gizmo.enabled = opts.gizmo ?? false
     this.gizmoHelper = this.gizmo.getHelper()
@@ -386,6 +386,7 @@ export class RobotScene {
     this.target.visible = on
     this.gizmo.enabled = on
     this.gizmoHelper.visible = on
+    this.tcpTriad.visible = !on
   }
 
   setGizmoMode(mode: GizmoMode): void {
@@ -410,11 +411,12 @@ export class RobotScene {
   }
 
   setDark(dark: boolean): void {
-    this.scene.background = this.transparent ? null : new THREE.Color(dark ? 0x1b1b1f : 0xeff3f8)
+    this.scene.fog = dark ? new THREE.Fog(0x1a303a,2.35,4.3):null
+    this.scene.background = this.transparent ? null : new THREE.Color(dark ? 0x1a303a : 0xeff3f8)
     this.grid.visible = !this.transparent
     this.grid.children.forEach((c, i) => {
       const mat = (c as THREE.LineSegments).material as THREE.LineBasicMaterial
-      mat.color.set(dark ? (i === 0 ? 0x3a3a44 : 0x2a2a31) : i === 0 ? 0xc4c8cf : 0xe0e3e8)
+      mat.color.set(dark ? (i === 0 ? 0x3a5560 : 0x2a424d) : i === 0 ? 0xc4c8cf : 0xe0e3e8)
     })
   }
 
@@ -489,8 +491,8 @@ export class RobotScene {
   }
 
   private addGround(): void {
-    const major = new THREE.GridHelper(4, 8, 0xffffff, 0xffffff)
-    const minor = new THREE.GridHelper(4, 40, 0xffffff, 0xffffff)
+    const major = new THREE.GridHelper(5, 10, 0xffffff, 0xffffff)
+    const minor = new THREE.GridHelper(5, 50, 0xffffff, 0xffffff)
     for (const g of [major, minor]) {
       g.rotation.x = Math.PI / 2
       const mat = g.material as THREE.LineBasicMaterial

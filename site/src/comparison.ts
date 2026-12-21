@@ -1,3 +1,5 @@
+import type { Tuning } from './tuning'
+import type { Ref } from './paths'
 import {
   simulateMany,
   cart,
@@ -9,9 +11,9 @@ import {
 } from './engine'
 
 const palette = [
-  '#3057df',
+  '#295fc4',
   '#c84b11',
-  '#05836e',
+  '#137465',
   '#893ac0',
   '#aa285a',
   '#7f6900',
@@ -28,25 +30,34 @@ export const unit = (metric: Metric, task: Task) =>
     accel: 'rad/s²',
   })[metric]
 
-export function compare(arm: Arm, task: Task, methods: string[], cfg: Config) {
-  return simulateMany(arm, task, methods, cfg).map(({ method, frames }) => {
-    const dt = frames[1].t
-    const values = {
-      error: frames.map((f) => f.error),
-      angle: frames.map((f) => f.angle),
-      speed: frames.map((f) => Math.max(...f.v.map(Math.abs))),
-      accel: frames.map((f, i) =>
-        i
-          ? Math.max(
-              ...f.v.map((v, j) => Math.abs(v - frames[i - 1].v[j]) / dt),
-            )
-          : 0,
-      ),
-    }
-    const limited =
-      (100 * frames.filter((f) => f.limited).length) / (frames.length - 1)
-    return { method, frames, values, limited, color: color(method) }
-  })
+export function compare(
+  arm: Arm,
+  task: Task,
+  methods: string[],
+  cfg: Config,
+  tuning: Tuning = {},
+  custom?: Ref[],
+) {
+  return simulateMany(arm, task, methods, cfg, tuning, custom).map(
+    ({ method, frames, params }) => {
+      const dt = frames[1].t
+      const values = {
+        error: frames.map((f) => f.error),
+        angle: frames.map((f) => f.angle),
+        speed: frames.map((f) => Math.max(...f.v.map(Math.abs))),
+        accel: frames.map((f, i) =>
+          i
+            ? Math.max(
+                ...f.v.map((v, j) => Math.abs(v - frames[i - 1].v[j]) / dt),
+              )
+            : 0,
+        ),
+      }
+      const limited =
+        (100 * frames.filter((f) => f.limited).length) / (frames.length - 1)
+      return { method, params, frames, values, limited, color: color(method) }
+    },
+  )
 }
 
 export type Runs = ReturnType<typeof compare>
@@ -62,6 +73,9 @@ export function exportCSV(runs: Runs, arm: Arm, task: Task, cfg: Config) {
   const names = (prefix: string) =>
     runs[0].frames[0].q.map((_, i) => prefix + (i + 1))
   const joint = isJoint(task)
+  const keys = [...new Set(runs.flatMap((r) => Object.keys(r.params)))].filter(
+    (k) => k !== 'gain',
+  )
   const header = [
     't_s',
     ...names('q_rad_'),
@@ -84,9 +98,10 @@ export function exportCSV(runs: Runs, arm: Arm, task: Task, cfg: Config) {
     'accel_limit_rad_s2',
     'max_speed_rad_s',
     'max_accel_rad_s2',
+    ...keys.map((k) => 'param_' + k),
     ...(joint ? names('ref_q_rad_') : []),
   ]
-  const rows = runs.flatMap(({ frames, method, values }) =>
+  const rows = runs.flatMap(({ frames, method, values, params }) =>
     frames.map((f, i) => [
       f.t,
       ...f.q,
@@ -99,12 +114,13 @@ export function exportCSV(runs: Runs, arm: Arm, task: Task, cfg: Config) {
       method,
       arm,
       task,
-      cfg.gain,
+      params.gain,
       cfg.lag,
       cfg.speed,
       cfg.accel,
       values.speed[i],
       values.accel[i],
+      ...keys.map((k) => params[k] ?? ''),
       ...(f.refQ ?? []),
     ]),
   )

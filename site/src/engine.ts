@@ -1,3 +1,5 @@
+import { parameters, type Params, type Tuning } from './tuning'
+import { dt, type Ref } from './paths'
 import { Matrix, solve, pseudoInverse, SVD } from 'ml-matrix'
 import { Kinematics, so3Exp, matMul3, poseError, type Vec3 } from './kinematics'
 import panda from '../../armpos/models/panda.json'
@@ -26,21 +28,21 @@ export const tasks = {
   pose: '位置与姿态',
   singular: '近奇异起步',
 }
-export type Task = keyof typeof tasks
+export const labTasks = {
+  ...tasks,
+  drag: '三维目标跟踪',
+  path: '自定义空间轨迹',
+  jointPath: '自定义关节轨迹',
+}
+export type Task = keyof typeof labTasks
 export const isJoint = (t: Task) =>
-  ['step', 'movej', 'wave', 'bias'].includes(t)
+  ['step', 'movej', 'wave', 'bias', 'jointPath'].includes(t)
 export const defaults = { gain: 8, speed: 0.65, lag: 0.035, accel: 12 }
 export type Config = typeof defaults
-const dt = 0.01
+
 const seq = (n: number) => Array.from({ length: n }, (_, i) => i)
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x))
 const col = Matrix.columnVector
-interface Ref {
-  target: number[]
-  v: number[]
-  R?: number[]
-}
-
 function reference(k: Kinematics, q: number[], task: Task) {
   const { p, R } = k.fk(q)
   const delta = [0.62, -0.38, 0.42, -0.32, 0.44, 0.32, -0.34]
@@ -147,13 +149,14 @@ function cartVelocity(
   q: number[],
   r: Ref,
   m: string,
-  gain: number,
+  params: Params,
   lo: number[],
   hi: number[],
 ) {
+  const { gain } = params
   const { ee, J: raw } = k.jacobian(q)
   const e = poseError(ee.p, ee.R, r.target as Vec3, r.R ?? ee.R)
-  const scale = (i: number) => (i < 3 ? 1 : 0.2)
+  const scale = (i: number) => (i < 3 ? 1 : params.pose)
   const twist = col(r.v.map((a, i) => (a + gain * e[i]) * scale(i)))
   const J = new Matrix(
     r.v.map((_, i) =>
@@ -164,31 +167,40 @@ function cartVelocity(
   const mid = q.map((x, i) => (k.lower[i] + k.upper[i]) / 2 - x)
   if (m === 'transpose')
     return JT.mmul(twist)
-      .div(Math.max(0.01, J.norm() ** 2))
+      .mul(params.step)
+      .div(Math.max(params.floor, J.norm() ** 2))
       .to1DArray()
   if (m === 'pinv')
-    return pseudoInverse(J, 1e-6 / k.n)
+    return pseudoInverse(J, 10 ** -params.cutoff / k.n)
       .mmul(twist)
       .to1DArray()
   if (m === 'qp') {
-    const a = 0.035 ** 2
+    const a = params.damping ** 2
     return boxQP(
       JT.mmul(J).add(Matrix.eye(k.n).mul(a)),
       JT.mmul(twist)
-        .add(col(mid).mul(a * 0.35))
+        .add(col(mid).mul(a * params.center))
         .to1DArray(),
       lo,
       hi,
     )
   }
-  let damp = 0.025
+  let damp = params.damping
   if (m === 'adaptive') {
     const sigma = Math.min(...new SVD(J, { autoTranspose: true }).diagonal)
-    damp = 0.004 + 0.09 * Math.max(0, 1 - (sigma / 0.09) ** 2)
+    damp =
+      params.base +
+      params.extra * Math.max(0, 1 - (sigma / params.threshold) ** 2)
   }
   if (m === 'weighted')
     mid.forEach((x, i) =>
-      JT.mulRow(i, 1 / (1 + 12 * ((2 * x) / (k.upper[i] - k.lower[i])) ** 4)),
+      JT.mulRow(
+        i,
+        1 /
+          (1 +
+            params.weight *
+              Math.abs((2 * x) / (k.upper[i] - k.lower[i])) ** params.power),
+      ),
     )
   const v = JT.mmul(
     solve(J.mmul(JT).add(Matrix.eye(J.rows).mul(damp * damp)), twist),
@@ -196,15 +208,15 @@ function cartVelocity(
   if (m === 'null')
     v.add(
       Matrix.eye(k.n)
-        .sub(pseudoInverse(J, 1e-6 / k.n).mmul(J))
+        .sub(pseudoInverse(J, 10 ** -params.cutoff / k.n).mmul(J))
         .mmul(col(mid))
-        .mul(0.6),
+        .mul(params.center),
     )
   return v.to1DArray()
 }
 
-function mpc(alpha: number, gain: number) {
-  const ids = seq(20),
+function mpc(alpha: number, { gain, horizon, rho, smooth }: Params) {
+  const ids = seq(horizon),
     decay = 1 - alpha
   const G = new Matrix(
     ids.map((i) => ids.map((j) => dt * (1 - decay ** Math.max(0, i + 1 - j)))),
@@ -214,12 +226,12 @@ function mpc(alpha: number, gain: number) {
   )
   const H = G.transpose()
     .mmul(G)
-    .add(Matrix.eye(20).mul(0.002 / gain))
-    .add(D.transpose().mmul(D).mul(0.002))
+    .add(Matrix.eye(horizon).mul(rho / gain))
+    .add(D.transpose().mmul(D).mul(smooth))
   const row = solve(H, col(ids.map((i) => +(i === 0))))
   return {
     weights: G.mmul(row).to1DArray(),
-    feedback: 0.002 * row.get(0, 0),
+    feedback: smooth * row.get(0, 0),
     powers: ids.map((i) => decay ** (i + 1)),
   }
 }
@@ -247,6 +259,8 @@ export function simulateMany(
   task: Task,
   methods: string[],
   cfg: Config = defaults,
+  tuning: Tuning = {},
+  custom?: Ref[],
 ) {
   if (!methods.length || new Set(methods).size !== methods.length)
     throw new Error('请选择不同的算法')
@@ -261,33 +275,40 @@ export function simulateMany(
         ? [0, 0, 0, -0.46, 0, 2.9, 0]
         : (Array(6).fill(0) as number[])
       : k.home.slice()
-  const refs = reference(k, q, task)
-  return methods.map((method) => ({
-    method,
-    frames: run(k, task, method, cfg, q.slice(), refs),
-  }))
+  if (!(task in tasks) && !custom?.length) throw Error('请设置目标轨迹')
+  const refs = custom ?? reference(k, q, task)
+  return methods.map((method) => {
+    const params = parameters(method, cfg.gain, tuning[method])
+    const advance = stepper(k, task, method, cfg, q.slice(), params, refs)
+    return {
+      method,
+      params,
+      frames: refs.map((r, i) => advance(r, i, i === refs.length - 1)),
+    }
+  })
 }
 
-function run(
+export function stepper(
   k: Kinematics,
   task: Task,
   method: string,
   cfg: Config,
   q: number[],
+  params: Params,
   refs: Ref[],
 ) {
   const spec = arms[k.spec.name as Arm],
     joint = isJoint(task)
   const alpha = -Math.expm1(-dt / cfg.lag),
-    gain = cfg.gain
-  const preview = method === 'mpc' ? mpc(alpha, gain) : undefined
+    gain = params.gain
+  const preview = method === 'mpc' ? mpc(alpha, params) : undefined
   let cmd = q.slice(),
     v = q.map(() => 0),
     limited = false
   const integral = v.slice(),
     deriv = v.slice(),
     prev = v.slice()
-  return refs.map((r, i) => {
+  return (r: Ref, i: number, last = false) => {
     const { p, R } = k.fk(q)
     const error =
       Math.hypot(...r.target.map((x, j) => x - (joint ? q : p)[j])) * 1000
@@ -306,7 +327,7 @@ function run(
       limited,
       v,
     }
-    if (i === 500) return frame
+    if (last) return frame
     const lo = cmd.map((x, j) =>
       Math.max(
         -spec.vel_limit[j] * cfg.speed,
@@ -327,36 +348,41 @@ function run(
             u = gain * e
           if (method === 'p') return u
           if (method === 'pid') {
-            if (i) deriv[j] += (e - prev[j] - dt * deriv[j]) / (0.035 + dt)
+            if (i)
+              deriv[j] +=
+                (e - prev[j] - dt * deriv[j]) / (params.filter / 1000 + dt)
             prev[j] = e
-            return u + 6 * integral[j] + 0.16 * deriv[j]
+            return u + params.ki * integral[j] + params.kd * deriv[j]
           }
-          if (method === 'ff') return u + r.v[j]
+          if (method === 'ff') return u + params.feed * r.v[j]
           if (method === 'lead')
             return (
-              gain * (r.target[j] + r.v[j] * dt * (1 / alpha - 1) - cmd[j]) +
+              gain *
+                (r.target[j] +
+                  params.lead * r.v[j] * dt * (1 / alpha - 1) -
+                  cmd[j]) +
               r.v[j]
             )
           if (method === 'sliding')
-            return r.v[j] + 0.5 * u + 0.2 * clamp(e / 0.025, -1, 1)
+            return r.v[j] + 0.5 * u + params.eta * clamp(e / params.phi, -1, 1)
           const { weights, feedback, powers } = preview!
           return weights.reduce(
             (acc, w, l) =>
               acc +
               w *
-                (refs[Math.min(500, i + 1 + l)].target[j] -
+                (refs[Math.min(refs.length - 1, i + 1 + l)].target[j] -
                   cmd[j] -
                   powers[l] * (x - cmd[j])),
             feedback * v[j],
           )
         })
-      : cartVelocity(k, q, r, method, gain, lo, hi)
+      : cartVelocity(k, q, r, method, params, lo, hi)
     v = raw.map((x, j) => clamp(x, lo[j], hi[j]))
     limited = v.some((x, j) => x <= lo[j] + 1e-9 || x >= hi[j] - 1e-9)
     if (method === 'pid')
       prev.forEach((e, j) => {
         if ((raw[j] - v[j]) * e <= 0)
-          integral[j] = clamp(integral[j] + dt * e, -0.12, 0.12)
+          integral[j] = clamp(integral[j] + dt * e, -params.cap, params.cap)
       })
     cmd = k.clamp(cmd.map((x, j) => x + dt * v[j]))
     q = k.clamp(
@@ -368,5 +394,5 @@ function run(
       }),
     )
     return frame
-  })
+  }
 }
