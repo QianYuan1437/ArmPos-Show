@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -9,13 +9,13 @@ description = "Motion-level robot arm position control and benchmarks"
 requires-python = ">=3.11"
 dependencies = ["numpy>=1.26", "scipy>=1.13"]
 readme = "README.md"
-license = {file = "LICENSE"}
+license = "MIT"
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.11"]
 
 [tool.setuptools]
-packages = ["armpos"]
+packages = ["armpos", "armpos.models"]
 
 [tool.setuptools.package-data]
 armpos = ["models/*"]

@@ -21,7 +21,9 @@ import {
 } from './engine'
 import { RobotScene } from './robotScene'
 import { guide } from './guide'
-import rows from '../public/data/benchmark.json'
+import type benchmarkData from '../public/data/benchmark.json'
+
+let rows: typeof benchmarkData | undefined
 
 const el = (id: string) => document.getElementById(id)!
 const sel = (id: string) => el(id) as HTMLSelectElement
@@ -378,7 +380,18 @@ function handbook() {
     el('chapters').append(title, group)
   }
 }
-function benchmark() {
+async function benchmark() {
+  if (!rows) {
+    el('detail').textContent = '正在读取基准结果…'
+    try {
+      const response = await fetch('./data/benchmark.json')
+      if (!response.ok) throw Error(String(response.status))
+      rows = (await response.json()) as typeof benchmarkData
+    } catch {
+      el('detail').textContent = '无法加载基准结果，请检查网络后重新选择任务。'
+      return
+    }
+  }
   const a = sel('bArm').value as Arm,
     t = sel('bTask').value as Task
   const subset = rows
