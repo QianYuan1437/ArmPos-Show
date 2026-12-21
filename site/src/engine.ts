@@ -1,5 +1,5 @@
 import { parameters, type Params, type Tuning } from './tuning'
-import { dt, type Ref } from './paths'
+import { dt, holdSteps, holdUntil, type Ref } from './paths'
 import { Matrix, solve, pseudoInverse, SVD } from 'ml-matrix'
 import { Kinematics, so3Exp, matMul3, poseError, type Vec3 } from './kinematics'
 import panda from '../../armpos/models/panda.json'
@@ -37,26 +37,68 @@ export const labTasks = {
 export type Task = keyof typeof labTasks
 export const isJoint = (t: Task) =>
   ['step', 'movej', 'wave', 'bias', 'jointPath'].includes(t)
-export const defaults = { gain: 8, speed: 0.65, lag: 0.035, accel: 12 }
-export type Config = typeof defaults
+export type Config = {
+  gain: number
+  speed: number
+  lag: number
+  accel: number
+  duration?: number
+}
+export const defaults: Config = {
+  gain: 8,
+  speed: 0.65,
+  lag: 0.035,
+  accel: 12,
+  duration: undefined,
+}
+export const maxDuration = 120
+const motionSeconds = 4
+const stepSeconds = 0.4
+
+// Store durations as integer control intervals so the initial frame is counted once.
+export function timing(task: Task, custom?: Ref[], seconds?: number) {
+  const path = task === 'path' || task === 'jointPath'
+  const recorded = task === 'drag'
+  if ((path || recorded) && !custom?.length) throw Error('请设置目标轨迹')
+  const natural = custom
+    ? custom.length - 1
+    : Math.round((motionSeconds + 1) / dt)
+  const minimum = path
+    ? natural - holdSteps
+    : recorded
+      ? natural
+      : Math.round((task === 'step' ? stepSeconds : motionSeconds) / dt)
+  const requested = seconds === undefined ? natural : Math.round(seconds / dt)
+  if (
+    seconds !== undefined &&
+    (!Number.isFinite(seconds) ||
+      seconds <= 0 ||
+      seconds > maxDuration ||
+      Math.abs(requested * dt - seconds) > 1e-8)
+  )
+    throw Error('无效的仿真时长')
+  // Editing waypoints or recording a longer motion must never discard the tail.
+  return { minimum, natural, last: Math.max(minimum, requested) }
+}
 
 const seq = (n: number) => Array.from({ length: n }, (_, i) => i)
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x))
 const col = Matrix.columnVector
-function reference(k: Kinematics, q: number[], task: Task) {
+function reference(k: Kinematics, q: number[], task: Task, last: number) {
   const { p, R } = k.fk(q)
   const delta = [0.62, -0.38, 0.42, -0.32, 0.44, 0.32, -0.34]
-  return seq(501).map((i): Ref => {
+  return seq(last + 1).map((i): Ref => {
     const t = i * dt,
-      x = Math.min(1, t / 4),
+      x = Math.min(1, t / motionSeconds),
       s = x ** 3 * (10 - 15 * x + 6 * x * x),
-      ds = 7.5 * x * x * (1 - x) ** 2
+      ds = (30 / motionSeconds) * x * x * (1 - x) ** 2
     const phase = 2 * Math.PI * s,
       c = Math.cos(phase),
       h = Math.sin(phase),
       rate = 2 * Math.PI * ds
     if (isJoint(task)) {
-      const f = task === 'step' ? Number(t >= 0.4) : task === 'movej' ? s : h
+      const f =
+        task === 'step' ? Number(t >= stepSeconds) : task === 'movej' ? s : h
       const df = task === 'step' ? 0 : task === 'movej' ? ds : rate * c
       return {
         target: q.map((a, j) => a + delta[j] * f),
@@ -275,8 +317,8 @@ export function simulateMany(
         ? [0, 0, 0, -0.46, 0, 2.9, 0]
         : (Array(6).fill(0) as number[])
       : k.home.slice()
-  if (!(task in tasks) && !custom?.length) throw Error('请设置目标轨迹')
-  const refs = custom ?? reference(k, q, task)
+  const { minimum, last } = timing(task, custom, cfg.duration)
+  const refs = holdUntil(custom ?? reference(k, q, task, minimum), last)
   return methods.map((method) => {
     const params = parameters(method, cfg.gain, tuning[method])
     const advance = stepper(k, task, method, cfg, q.slice(), params, refs)

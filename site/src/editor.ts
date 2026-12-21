@@ -2,6 +2,7 @@ import { arms, stepper, type Arm, type Task, type Config } from './engine'
 import { Kinematics, eye3, type Vec3 } from './kinematics'
 import {
   dt,
+  holdUntil,
   examplePath,
   follow,
   maxPoints,
@@ -255,8 +256,8 @@ export class Editor {
       this.goal = target
       if (moving && !this.live) {
         const { method, cfg, params } = this.app.settings()
-        this.capture = this.capture.slice(0, this.app.index() + 1)
-        if (this.capture.length >= 2401) this.capture = this.capture.slice(0, 1)
+        const index = this.app.index()
+        this.capture = holdUntil(this.capture, index >= 2400 ? 0 : index)
         this.live = stepper(
           this.k,
           'drag',

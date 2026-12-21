@@ -33,6 +33,8 @@
 
 ## 自己设计一次实验
 
+播放条下方的 **仿真时长** 可精确到 0.01 秒，最长 120 秒。若到 5 秒仍未收敛，点 **+5 秒** 后继续播放，或输入总时长并按回车。参考到达终点后保持不变，所有算法继续闭环运行。倍速只影响回放。详见[仿真时长与收敛观察](docs/playground.md#仿真时长与收敛观察)。
+
 - [拖动三维目标](https://qianyuan1437.github.io/ArmPos-Show/#lab/drag)，观察当前算法实时跟随，松手后在同一段记录上比较多种算法。
 - 编辑[空间路点](https://qianyuan1437.github.io/ArmPos-Show/#lab/path)或[关节路点](https://qianyuan1437.github.io/ArmPos-Show/#lab/jointPath)，调整顺序和时长，可用 JSON 保存和导入。
 - 查看[操作指南和轨迹文件示例](docs/playground.md)，了解各算法可调参数、拖动记录和数据导出。
@@ -110,7 +112,7 @@ npm run browser
 npm run dev
 ```
 
-使用 Node.js 22 或更高版本。`npm run browser` 用本机 Chrome 或 Edge 测试构建产物，可用环境变量 `CHROME_PATH` 指定浏览器。演练场在浏览器本地按 100 Hz 重算轨迹，预设任务为 501 个采样点，支持拖动时间轴、暂停、变速、旋转视角和导出当前参数下的 CSV。基准页使用 Python 默认参数结果。
+使用 Node.js 22 或更高版本。`npm run browser` 用本机 Chrome 或 Edge 测试构建产物，可用环境变量 `CHROME_PATH` 指定浏览器。演练场在浏览器本地按 100 Hz 重算轨迹，预设任务默认 5 秒，共 501 个采样点，支持拖动时间轴、暂停、变速、旋转视角和导出当前参数下的 CSV。基准页使用 Python 默认参数结果。
 
 ## 如何解读结果
 

@@ -8,6 +8,7 @@ import { Line2 } from 'three/addons/lines/Line2.js'
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js'
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js'
 import { Editor } from './editor'
+import { dt } from './paths'
 import { fields, parameters, type Tuning } from './tuning'
 import {
   Color,
@@ -22,6 +23,8 @@ import {
 } from 'three'
 import {
   defaults,
+  timing,
+  maxDuration,
   tasks,
   labTasks,
   cart,
@@ -231,6 +234,7 @@ el('single').onclick = () => {
 
 sel('tuneChoice').onchange = () => focusRun(sel('tuneChoice').value)
 function focusRun(m: string) {
+  paintCursor = undefined
   if (multi) sel('tuneChoice').value = m
   sel('method').value = m
   tune(m)
@@ -298,6 +302,79 @@ function summary() {
 }
 sel('metric').onchange = input('log').onchange = summary
 
+const duration = input('duration')
+duration.step = String(dt)
+duration.max = String(maxDuration)
+const extend = el('extend') as HTMLButtonElement
+const autoDuration = el('autoDuration') as HTMLButtonElement
+
+function syncDuration(trajectory: ReturnType<Editor['references']>) {
+  const { minimum, natural, last } = timing(task(), trajectory, cfg.duration)
+  duration.min = fmt(minimum * dt)
+  duration.value = fmt(last * dt)
+  duration.removeAttribute('aria-invalid')
+  extend.disabled = last * dt >= maxDuration
+  autoDuration.disabled = cfg.duration === undefined
+  autoDuration.title = '按轨迹自动设置为 ' + fmt(natural * dt) + ' 秒'
+  const motion =
+    task() === 'step'
+      ? '阶跃时刻'
+      : task() === 'drag'
+        ? '录制与收尾'
+        : '参考运动'
+  el('durationNote').textContent =
+    `${motion} ${fmt(minimum * dt)} s · 终点保持 ${fmt((last - minimum) * dt)} s`
+}
+
+function setDuration(seconds?: number) {
+  cfg.duration = seconds
+  rebuild(false)
+  // A completed run can continue from the old end, without rewinding the playhead.
+  play(playing && index < end())
+}
+
+duration.onchange = () => {
+  if (!duration.validity.valid) {
+    autoDuration.disabled = false
+    duration.setAttribute('aria-invalid', 'true')
+    el('durationNote').textContent =
+      `请输入 ${duration.min} 至 ${maxDuration} 秒，精度 0.01 秒。当前仍运行 ${fmt(end() * dt)} 秒。`
+    return
+  }
+  setDuration(duration.valueAsNumber)
+}
+duration.onkeydown = (e) => {
+  if (e.key === 'Escape') {
+    syncDuration(editor.references(arm(), task()))
+    duration.blur()
+  } else if (e.key === 'Enter') duration.blur()
+}
+extend.onclick = () => setDuration(Math.min(maxDuration, end() * dt + 5))
+autoDuration.onclick = () => setDuration()
+
+function trailGeometry(run: Runs[number]) {
+  return new LineGeometry().setPositions(run.frames.flatMap((f) => f.p))
+}
+
+// One controller's gains cannot affect the shared reference or the other runs.
+function retune(method: string) {
+  const i = runs.findIndex((r) => r.method === method)
+  if (i < 0) return
+  const [run] = compare(
+    arm(),
+    task(),
+    [method],
+    cfg,
+    tuning,
+    editor.references(arm(), task()),
+  )
+  runs[i] = run
+  const line = trails.getObjectByName(method) as Line2
+  line.geometry.dispose()
+  line.geometry = trailGeometry(run)
+  summary()
+}
+
 function rebuild(reset = true) {
   if (reset) {
     index = 0
@@ -317,6 +394,7 @@ function rebuild(reset = true) {
   index = Math.min(index, end())
   at = Math.min(at, end())
   input('time').max = String(end())
+  syncDuration(trajectory)
   editor.syncScene()
   const mode =
     task() === 'drag' ? 'dragMode' : trajectory ? 'customMode' : 'preset'
@@ -352,9 +430,7 @@ function rebuild(reset = true) {
   }
   trails.clear()
   for (const run of runs) {
-    const geometry = new LineGeometry().setPositions(
-      run.frames.flatMap((f) => f.p),
-    )
+    const geometry = trailGeometry(run)
     const line = new Line2(
       geometry,
       new LineMaterial({
@@ -384,22 +460,33 @@ function render(i: number) {
     el('value-' + r.method).textContent = precise(r.values[metric()][i])
   input('time').value = String(i)
   fill(input('time'))
-  el('stamp').textContent = fmt(f.t) + ' / ' + fmt(end() / 100) + ' s'
+  el('stamp').textContent = fmt(f.t) + ' / ' + fmt(end() * dt) + ' s'
   draw()
 }
 const plot = el('plot') as HTMLCanvasElement
+// The curves are static until a run, metric, selection or canvas size changes.
+// Cache them separately so playback only repaints the cursor and current values.
+const background = document.createElement('canvas')
+let paintCursor: (() => void) | undefined
 function draw() {
   const w = plot.clientWidth,
     h = plot.clientHeight
   if (!w || !runs.length) return
   const d = Math.min(devicePixelRatio, 2)
-  if (plot.width !== Math.round(w * d) || plot.height !== Math.round(h * d)) {
-    plot.width = Math.round(w * d)
-    plot.height = Math.round(h * d)
+  if (
+    !paintCursor ||
+    plot.width !== Math.round(w * d) ||
+    plot.height !== Math.round(h * d)
+  ) {
+    plot.width = background.width = Math.round(w * d)
+    plot.height = background.height = Math.round(h * d)
+    paintCursor = drawCurves(w, h, d)
   }
-  const ctx = plot.getContext('2d')!
+  paintCursor()
+}
+function drawCurves(w: number, h: number, d: number) {
+  const ctx = background.getContext('2d')!
   ctx.setTransform(d, 0, 0, d, 0, 0)
-  ctx.clearRect(0, 0, w, h)
   const lines = runs
     .map((r) => ({ ...r, y: r.values[metric()] }))
     .sort(
@@ -436,16 +523,13 @@ function draw() {
     ctx.fillRect(47, y(v), w - 62, 1)
     ctx.fillStyle = '#607178'
   }
-  ctx.textAlign = 'center'
-  for (let i = 0; i <= 5; i++)
-    ctx.fillText(
-      +((i * end()) / 500).toFixed(2) + 's',
-      x((i * end()) / 5),
-      h - 5,
-    )
+  const divisions = w < 420 ? 3 : 5
+  for (let i = 0; i <= divisions; i++) {
+    const sample = (i * end()) / divisions
+    ctx.textAlign = i === divisions ? 'right' : 'center'
+    ctx.fillText(+fmt(sample * dt) + 's', x(sample), h - 5)
+  }
 
-  ctx.fillStyle = '#697d99'
-  ctx.fillRect(x(index), 12, 1, h - 35)
   for (const line of lines) {
     const focused = line.method === primary()
     ctx.beginPath()
@@ -454,12 +538,27 @@ function draw() {
     ctx.lineWidth = focused ? 2.4 : 1.7
     ctx.setLineDash(focused ? [] : [5, 3])
     ctx.stroke()
-    ctx.fillStyle = line.color
-    ctx.beginPath()
-    ctx.arc(x(index), y(line.y[index]), focused ? 4 : 3, 0, Math.PI * 2)
-    ctx.fill()
   }
-  ctx.setLineDash([])
+  const cursor = plot.getContext('2d')!
+  cursor.setTransform(d, 0, 0, d, 0, 0)
+  return () => {
+    cursor.clearRect(0, 0, w, h)
+    cursor.drawImage(background, 0, 0, w, h)
+    cursor.fillStyle = '#697d99'
+    cursor.fillRect(x(index), 12, 1, h - 35)
+    for (const line of lines) {
+      cursor.fillStyle = line.color
+      cursor.beginPath()
+      cursor.arc(
+        x(index),
+        y(line.y[index]),
+        line.method === primary() ? 4 : 3,
+        0,
+        Math.PI * 2,
+      )
+      cursor.fill()
+    }
+  }
 }
 new ResizeObserver(draw).observe(plot)
 function play(go: boolean) {
@@ -481,7 +580,8 @@ function tick(now: number) {
   if (playing) {
     at = Math.min(
       end(),
-      at + (Math.max(0, now - last) * parseFloat(sel('rate').value)) / 10,
+      at +
+        (Math.max(0, now - last) * parseFloat(sel('rate').value)) / (1000 * dt),
     )
     if (Math.floor(at) !== index) render(Math.floor(at))
     if (at === end()) play(false)
@@ -526,6 +626,32 @@ for (const id of ['joint', 'cart'])
     rebuild()
   }
 
+// For long runs preview the number while dragging, then solve on release.
+function bindRange(
+  control: HTMLInputElement,
+  preview: () => void,
+  commit: () => void,
+) {
+  let dragging = false
+  let pending = false
+  control.onpointerdown = () => {
+    dragging = true
+  }
+  control.onpointerup = control.onpointercancel = () => {
+    dragging = false
+  }
+  control.oninput = () => {
+    preview()
+    pending = dragging && end() * dt > 15
+    if (!pending) commit()
+  }
+  control.onchange = () => {
+    dragging = false
+    if (pending) commit()
+    pending = false
+  }
+}
+
 let tunerKey = ''
 function tune(m: string) {
   const key = m + '-' + task()
@@ -548,11 +674,10 @@ function tune(m: string) {
       label.querySelector('output')!.textContent =
         control.value + (unit ? ' ' + unit : '')
     }
-    control.oninput = () => {
-      update()
+    bindRange(control, update, () => {
       tuning[m] = { ...tuning[m], [id]: +control.value }
-      rebuild(false)
-    }
+      retune(m)
+    })
     update()
     host.append(label)
   }
@@ -560,7 +685,7 @@ function tune(m: string) {
 el('resetMethod').onclick = () => {
   delete tuning[primary()]
   tunerKey = ''
-  rebuild(false)
+  retune(primary())
 }
 function sliders() {
   el('sliders').innerHTML = ''
@@ -588,12 +713,17 @@ function sliders() {
       '">'
     const range = label.querySelector('input')!
     fill(range)
-    range.oninput = () => {
-      fill(range)
-      cfg[id] = +range.value / factor
-      label.querySelector('output')!.textContent = range.value + ' ' + unit
-      rebuild(false)
-    }
+    bindRange(
+      range,
+      () => {
+        fill(range)
+        label.querySelector('output')!.textContent = range.value + ' ' + unit
+      },
+      () => {
+        cfg[id] = +range.value / factor
+        rebuild(false)
+      },
+    )
     el('sliders').appendChild(label)
   }
 }

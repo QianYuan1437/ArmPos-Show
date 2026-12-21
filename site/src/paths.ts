@@ -11,6 +11,16 @@ export interface Waypoint {
 }
 export type Path = Waypoint[]
 export const dt = 0.01
+export const holdSteps = Math.round(1 / dt)
+
+// Only the reference is held. The controller and servo still advance every tick.
+export function holdUntil(refs: Ref[], last: number): Ref[] {
+  if (last < refs.length) return refs.slice(0, last + 1)
+  const end = refs.at(-1)!
+  const hold = { ...end, v: end.v.map(() => 0) }
+  return refs.concat(Array<Ref>(last + 1 - refs.length).fill(hold))
+}
+
 export const maxPoints = 12
 export const capSeconds = 24
 
@@ -53,9 +63,7 @@ export function samplePath(k: Kinematics, joint: boolean, path: Path): Ref[] {
     }
     from = value
   }
-  for (let i = 0; i < 100; i++)
-    refs.push({ target: from.slice(), v: from.map(() => 0) })
-  return refs
+  return holdUntil(refs, refs.length - 1 + holdSteps)
 }
 
 export function examplePath(k: Kinematics, joint: boolean): Path {

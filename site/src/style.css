@@ -399,6 +399,83 @@ footer {
   padding: 15px 20px;
   gap: 12px;
 }
+.duration-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--line);
+  background: #f7faf9;
+  font-size: 14px;
+  font-weight: 550;
+}
+.duration-field {
+  position: relative;
+}
+.duration-field span {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  right: 12px;
+  color: var(--sub);
+  pointer-events: none;
+  font-weight: 400;
+}
+#duration {
+  width: 116px;
+  font: 14px var(--mono);
+  padding-right: 32px;
+  cursor: text;
+}
+#duration[aria-invalid] {
+  border-color: #ad3b25;
+}
+.duration-bar:has([aria-invalid]) #durationNote {
+  color: #ad3b25;
+}
+#autoDuration {
+  margin-inline: 4px;
+}
+#durationNote {
+  margin-left: auto;
+  font-weight: 400;
+}
+@media (max-width: 1000px) {
+  .duration-bar {
+    padding: 12px;
+    gap: 8px;
+  }
+  #durationNote {
+    margin-left: 0;
+    flex-basis: 100%;
+  }
+}
+@media (max-width: 435px) {
+  .duration-bar {
+    font-size: 13px;
+    gap: 6px;
+    justify-content: space-between;
+  }
+  #duration {
+    width: 94px;
+    padding: 8px 25px 8px 8px;
+    appearance: textfield;
+  }
+  #duration::-webkit-inner-spin-button {
+    appearance: none;
+  }
+  .duration-bar button {
+    font-size: 13px;
+    padding-inline: 7px;
+  }
+  #autoDuration {
+    margin: 0;
+  }
+  #durationNote {
+    font-size: 12px;
+  }
+}
 #time {
   flex: 1;
 }

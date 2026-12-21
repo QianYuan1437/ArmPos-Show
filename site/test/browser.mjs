@@ -81,6 +81,35 @@ try {
       },
       { value, event },
     )
+  const horizon = () => page.$eval('#time', (e) => +e.max)
+  const enterDuration = async (value) => {
+    await page.click('#duration', { clickCount: 3 })
+    await page.keyboard.down('Control')
+    await page.keyboard.press('a')
+    await page.keyboard.up('Control')
+    await page.keyboard.type(value)
+    await page.keyboard.press('Enter')
+  }
+  await seek(500)
+  await page.click('#extend')
+  assert.equal(await horizon(), 1000)
+  assert.equal(await page.$eval('#time', (e) => +e.value), 500)
+  assert.equal(await page.$eval('#play', (e) => e.textContent), '▶ 播放')
+  await page.select('#rate', '4×')
+  await page.click('#play')
+  await page.waitForFunction(() => +document.querySelector('#time').value > 500)
+  await page.click('#rewind')
+  await page.select('#rate', '1×')
+  await enterDuration('9.75')
+  assert.equal(await horizon(), 975)
+  await enterDuration('2')
+  assert.equal(await horizon(), 975)
+  assert.equal(
+    await page.$eval('#duration', (e) => e.getAttribute('aria-invalid')),
+    'true',
+  )
+  await page.click('#autoDuration')
+  assert.equal(await horizon(), 500)
   await page.click('#multi')
   await inputValue('[data-key="damping"]', '.125')
   await page.select('#tuneChoice', 'qp')
@@ -94,6 +123,17 @@ try {
     '0.125',
   )
   await page.click('#resetMethod')
+  await enterDuration('16')
+  const metrics = () =>
+    page.$$eval('#summary tbody tr', (rows) => rows.map((r) => r.textContent))
+  const before = await metrics()
+  await page.click('[data-key="damping"]')
+  const after = await metrics()
+  assert.notEqual(before[0], after[0])
+  assert.deepEqual(before.slice(1), after.slice(1))
+  await page.click('#resetMethod')
+  assert.deepEqual(await metrics(), before)
+  await page.click('#autoDuration')
   await page.click('#single')
   await page.click('#dragMode')
   const drag = async () => {
@@ -140,6 +180,11 @@ try {
     path: join(tmpdir(), 'armpos-drag.png'),
     fullPage: true,
   })
+  const captured = await horizon()
+  await page.click('#extend')
+  assert.equal(await horizon(), captured + 500)
+  await page.click('#autoDuration')
+  assert.equal(await horizon(), captured)
   await page.click('#clearDrag')
   await page.click('#customMode')
   await drag()
@@ -147,6 +192,10 @@ try {
   assert.equal((await page.$$('#waypoints button')).length, 3)
   await inputValue('#pointValues label:last-child input', '1.5', 'change')
   assert.equal(await page.$eval('#time', (x) => x.max), '650')
+  await enterDuration('8.25')
+  assert.equal(await horizon(), 825)
+  await page.click('#autoDuration')
+  assert.equal(await horizon(), 650)
   const saved = await page.evaluate(async () => {
     const create = URL.createObjectURL
     const click = HTMLAnchorElement.prototype.click
@@ -218,6 +267,9 @@ try {
   assert.equal(await page.$eval('#method', (x) => x.value), 'ff')
   await page.click('#choices input[value="ff"]')
   assert.notEqual(await page.$eval('#method', (x) => x.value), 'ff')
+  await enterDuration('10')
+  assert.equal(await horizon(), 1000)
+  assert.equal(await page.$eval('#time', (e) => +e.value), 189)
   const count = await page.evaluate(async () => {
     let blob
     const create = URL.createObjectURL
@@ -228,12 +280,13 @@ try {
     document.querySelector('#export').click()
     return (await blob.text()).split('\n').length
   })
-  assert.equal(count, 1 + 5 * 501)
+  assert.equal(count, 1 + 5 * 1001)
   await page.click('#compare')
   await page.waitForSelector('#rows button', { visible: true })
   assert.equal((await page.$$('#rows tr')).length, 6)
   await page.click('#rows button')
   await page.waitForSelector('#lab', { visible: true })
+  assert.equal(await horizon(), 500)
   await page.click('nav a[href="#guide"]')
   await page.waitForSelector('article button', { visible: true })
   assert.equal((await page.$$('article')).length, 13)
@@ -266,7 +319,9 @@ try {
   await page.click('#cart')
   await page.select('#method', 'qp')
   await page.select('#task', 'singular')
-  await seek(187)
+  await enterDuration('12.25')
+  assert.equal(await horizon(), 1225)
+  await seek(587)
   await page.evaluate(() => window.scrollTo(0, 0))
   await page.screenshot({
     path: join(tmpdir(), 'armpos-mobile.png'),

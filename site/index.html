@@ -101,7 +101,6 @@
                   aria-label="时间轴"
                   type="range"
                   min="0"
-                  max="500"
                   value="0"
                 /><span id="stamp"></span
                 ><select id="rate" aria-label="播放速度">
@@ -109,7 +108,27 @@
                   <option>0.5×</option>
                   <option selected>1×</option>
                   <option>2×</option>
+                  <option>4×</option>
+                  <option>8×</option>
                 </select>
+              </div>
+              <div class="duration-bar">
+                <label for="duration">仿真时长</label>
+                <div class="duration-field">
+                  <input
+                    type="number"
+                    id="duration"
+                    inputmode="decimal"
+                    required
+                    aria-describedby="durationNote"
+                  />
+                  <span>秒</span>
+                </div>
+                <button id="extend" title="在当前总时长上增加 5 秒">
+                  +5 秒
+                </button>
+                <button id="autoDuration" class="link">恢复默认</button>
+                <small id="durationNote" role="status"></small>
               </div>
             </div>
             <div class="card chart">
