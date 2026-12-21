@@ -1,0 +1,344 @@
+import { Matrix, solve, pseudoInverse, SVD } from 'ml-matrix'
+import { Kinematics, so3Exp, matMul3, poseError, type Vec3 } from './kinematics'
+import panda from '../../armpos/models/panda.json'
+import sr3 from '../../armpos/models/sr3.json'
+
+export const arms = { panda, sr3 }
+export type Arm = keyof typeof arms
+export const joints = ['p', 'pid', 'ff', 'lead', 'sliding', 'mpc']
+export const cart = [
+  'transpose',
+  'pinv',
+  'dls',
+  'adaptive',
+  'weighted',
+  'null',
+  'qp',
+]
+export const tasks = {
+  step: '关节阶跃',
+  movej: '五次多项式 MoveJ',
+  wave: '多轴正弦',
+  bias: '伺服偏置扰动',
+  line: '直线 MoveL',
+  circle: '圆周 MoveC',
+  eight: '空间八字',
+  pose: '位置与姿态',
+  singular: '近奇异起步',
+}
+export type Task = keyof typeof tasks
+export const isJoint = (t: Task) =>
+  ['step', 'movej', 'wave', 'bias'].includes(t)
+export const defaults = { gain: 8, speed: 0.65, lag: 0.035, accel: 12 }
+type Config = typeof defaults
+const dt = 0.01
+const seq = (n: number) => Array.from({ length: n }, (_, i) => i)
+const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x))
+const col = Matrix.columnVector
+interface Ref {
+  target: number[]
+  v: number[]
+  R?: number[]
+}
+
+function reference(k: Kinematics, q: number[], task: Task) {
+  const { p, R } = k.fk(q)
+  const delta = [0.62, -0.38, 0.42, -0.32, 0.44, 0.32, -0.34]
+  return seq(501).map((i): Ref => {
+    const t = i * dt,
+      x = Math.min(1, t / 4),
+      s = x ** 3 * (10 - 15 * x + 6 * x * x),
+      ds = 7.5 * x * x * (1 - x) ** 2
+    const phase = 2 * Math.PI * s,
+      c = Math.cos(phase),
+      h = Math.sin(phase),
+      rate = 2 * Math.PI * ds
+    if (isJoint(task)) {
+      const f = task === 'step' ? Number(t >= 0.4) : task === 'movej' ? s : h
+      const df = task === 'step' ? 0 : task === 'movej' ? ds : rate * c
+      return {
+        target: q.map((a, j) => a + delta[j] * f),
+        v: q.map((_, j) => delta[j] * df),
+      }
+    }
+    const d = task === 'singular' ? [0.13, 0.09, -0.12] : [-0.12, 0.18, -0.065]
+    let offset = d.map((a) => a * s),
+      v = d.map((a) => a * ds)
+    if (task === 'circle') {
+      offset = [0, 0.115 * h, 0.115 * (c - 1)]
+      v = [0, 0.115 * c * rate, -0.115 * h * rate]
+    }
+    if (task === 'eight') {
+      offset = [0.045 * (c - 1), 0.15 * h, 0.075 * Math.sin(2 * phase)]
+      v = [
+        -0.045 * h * rate,
+        0.15 * c * rate,
+        0.15 * Math.cos(2 * phase) * rate,
+      ]
+    }
+    const target = p.map((a, j) => a + offset[j])
+    if (task === 'pose') {
+      const axis = [0.15, -0.22, 0.4]
+      return {
+        target,
+        v: v.concat(axis.map((a) => a * ds)),
+        R: matMul3(so3Exp(axis.map((a) => a * s) as Vec3), R),
+      }
+    }
+    return { target, v }
+  })
+}
+
+// Active-set solution of a strictly convex box QP. Each free solve either
+// reaches the stationary point or lands on the nearest blocking bound.
+export function boxQP(H: Matrix, b: number[], lo: number[], hi: number[]) {
+  const ids = seq(b.length)
+  const x = b.map((_, i) => clamp(0, lo[i], hi[i]))
+  const active = ids.map((i) => (hi[i] - lo[i] < 1e-10 ? 2 : 0)) as number[]
+  for (let iter = 0; iter < 100; iter++) {
+    const free = ids.filter((i) => !active[i])
+    const grad = H.mmul(col(x))
+      .to1DArray()
+      .map((a, i) => a - b[i])
+    if (free.length) {
+      const step = solve(
+        H.selection(free, free),
+        col(free.map((i) => -grad[i])),
+      ).to1DArray()
+      let fraction = 1,
+        block = -1,
+        side = 0
+      free.forEach((i, j) => {
+        const v = step[j]
+        if (Math.abs(v) < 1e-13) return
+        const f = ((v > 0 ? hi[i] : lo[i]) - x[i]) / v
+        if (f < fraction) {
+          fraction = Math.max(0, f)
+          block = i
+          side = Math.sign(v)
+        }
+      })
+      free.forEach(
+        (i, j) => (x[i] = clamp(x[i] + step[j] * fraction, lo[i], hi[i])),
+      )
+      if (block >= 0) {
+        active[block] = side
+        continue
+      }
+    }
+    const next = H.mmul(col(x)).to1DArray()
+    let worst = 1e-11,
+      release = -1
+    ids.forEach((i) => {
+      const violation = active[i] * (next[i] - b[i])
+      if (active[i] !== 2 && violation > worst) {
+        worst = violation
+        release = i
+      }
+    })
+    if (release < 0) return x
+    active[release] = 0
+  }
+  throw new Error('QP 未收敛')
+}
+
+function cartVelocity(
+  k: Kinematics,
+  q: number[],
+  r: Ref,
+  m: string,
+  gain: number,
+  lo: number[],
+  hi: number[],
+) {
+  const { ee, J: raw } = k.jacobian(q)
+  const e = poseError(ee.p, ee.R, r.target as Vec3, r.R ?? ee.R)
+  const scale = (i: number) => (i < 3 ? 1 : 0.2)
+  const twist = col(r.v.map((a, i) => (a + gain * e[i]) * scale(i)))
+  const J = new Matrix(
+    r.v.map((_, i) =>
+      Array.from(raw.slice(i * k.n, (i + 1) * k.n), (x) => x * scale(i)),
+    ),
+  )
+  const JT = J.transpose()
+  const mid = q.map((x, i) => (k.lower[i] + k.upper[i]) / 2 - x)
+  if (m === 'transpose')
+    return JT.mmul(twist)
+      .div(Math.max(0.01, J.norm() ** 2))
+      .to1DArray()
+  if (m === 'pinv')
+    return pseudoInverse(J, 1e-6 / k.n)
+      .mmul(twist)
+      .to1DArray()
+  if (m === 'qp') {
+    const a = 0.035 ** 2
+    return boxQP(
+      JT.mmul(J).add(Matrix.eye(k.n).mul(a)),
+      JT.mmul(twist)
+        .add(col(mid).mul(a * 0.35))
+        .to1DArray(),
+      lo,
+      hi,
+    )
+  }
+  let damp = 0.025
+  if (m === 'adaptive') {
+    const sigma = Math.min(...new SVD(J, { autoTranspose: true }).diagonal)
+    damp = 0.004 + 0.09 * Math.max(0, 1 - (sigma / 0.09) ** 2)
+  }
+  if (m === 'weighted')
+    mid.forEach((x, i) =>
+      JT.mulRow(i, 1 / (1 + 12 * ((2 * x) / (k.upper[i] - k.lower[i])) ** 4)),
+    )
+  const v = JT.mmul(
+    solve(J.mmul(JT).add(Matrix.eye(J.rows).mul(damp * damp)), twist),
+  )
+  if (m === 'null')
+    v.add(
+      Matrix.eye(k.n)
+        .sub(pseudoInverse(J, 1e-6 / k.n).mmul(J))
+        .mmul(col(mid))
+        .mul(0.6),
+    )
+  return v.to1DArray()
+}
+
+function mpc(alpha: number, gain: number) {
+  const ids = seq(20),
+    decay = 1 - alpha
+  const G = new Matrix(
+    ids.map((i) => ids.map((j) => dt * (1 - decay ** Math.max(0, i + 1 - j)))),
+  )
+  const D = new Matrix(
+    ids.map((i) => ids.map((j) => +(i === j) - +(i === j + 1))),
+  )
+  const H = G.transpose()
+    .mmul(G)
+    .add(Matrix.eye(20).mul(0.002 / gain))
+    .add(D.transpose().mmul(D).mul(0.002))
+  const row = solve(H, col(ids.map((i) => +(i === 0))))
+  return {
+    weights: G.mmul(row).to1DArray(),
+    feedback: 0.002 * row.get(0, 0),
+    powers: ids.map((i) => decay ** (i + 1)),
+  }
+}
+
+function brake(distance: number, a: number) {
+  const d = Math.max(0, distance)
+  const m = Math.max(
+    1,
+    Math.ceil(Math.sqrt(0.25 + (2 * d) / (a * dt ** 2)) - 0.5),
+  )
+  return d / (m * dt) + (a * dt * (m - 1)) / 2
+}
+
+export function simulate(
+  arm: Arm,
+  task: Task,
+  method: string,
+  cfg: Config = defaults,
+) {
+  const spec = arms[arm],
+    k = new Kinematics(spec),
+    joint = isJoint(task)
+  if (!(joint ? joints : cart).includes(method))
+    throw new Error('控制空间与任务不匹配')
+  let q =
+    task === 'singular'
+      ? arm === 'panda'
+        ? [0, 0, 0, -0.46, 0, 2.9, 0]
+        : (Array(6).fill(0) as number[])
+      : k.home.slice()
+  const refs = reference(k, q, task)
+  const alpha = -Math.expm1(-dt / cfg.lag),
+    gain = cfg.gain
+  const preview = method === 'mpc' ? mpc(alpha, gain) : undefined
+  let cmd = q.slice(),
+    v = q.map(() => 0),
+    limited = false
+  const integral = v.slice(),
+    deriv = v.slice(),
+    prev = v.slice()
+  return refs.map((r, i) => {
+    const { p, R } = k.fk(q)
+    const error =
+      Math.hypot(...r.target.map((x, j) => x - (joint ? q : p)[j])) * 1000
+    const angle = r.R
+      ? (Math.hypot(...poseError(p, R, p, r.R).slice(3)) * 180) / Math.PI
+      : 0
+    const frame = {
+      t: i * dt,
+      q,
+      cmd,
+      p,
+      target: joint ? k.fk(r.target).p : r.target,
+      error,
+      angle,
+      limited,
+      v,
+    }
+    if (i === 500) return frame
+    const lo = cmd.map((x, j) =>
+      Math.max(
+        -spec.vel_limit[j] * cfg.speed,
+        v[j] - cfg.accel * dt,
+        -brake(x - k.lower[j], cfg.accel),
+      ),
+    )
+    const hi = cmd.map((x, j) =>
+      Math.min(
+        spec.vel_limit[j] * cfg.speed,
+        v[j] + cfg.accel * dt,
+        brake(k.upper[j] - x, cfg.accel),
+      ),
+    )
+    const raw = joint
+      ? q.map((x, j) => {
+          const e = r.target[j] - x,
+            u = gain * e
+          if (method === 'p') return u
+          if (method === 'pid') {
+            if (i) deriv[j] += (e - prev[j] - dt * deriv[j]) / (0.035 + dt)
+            prev[j] = e
+            return u + 6 * integral[j] + 0.16 * deriv[j]
+          }
+          if (method === 'ff') return u + r.v[j]
+          if (method === 'lead')
+            return (
+              gain * (r.target[j] + r.v[j] * dt * (1 / alpha - 1) - cmd[j]) +
+              r.v[j]
+            )
+          if (method === 'sliding')
+            return r.v[j] + 0.5 * u + 0.2 * clamp(e / 0.025, -1, 1)
+          const { weights, feedback, powers } = preview!
+          return weights.reduce(
+            (acc, w, l) =>
+              acc +
+              w *
+                (refs[Math.min(500, i + 1 + l)].target[j] -
+                  cmd[j] -
+                  powers[l] * (x - cmd[j])),
+            feedback * v[j],
+          )
+        })
+      : cartVelocity(k, q, r, method, gain, lo, hi)
+    v = raw.map((x, j) => clamp(x, lo[j], hi[j]))
+    limited = v.some((x, j) => x <= lo[j] + 1e-9 || x >= hi[j] - 1e-9)
+    if (method === 'pid')
+      prev.forEach((e, j) => {
+        if ((raw[j] - v[j]) * e <= 0)
+          integral[j] = clamp(integral[j] + dt * e, -0.12, 0.12)
+      })
+    cmd = k.clamp(cmd.map((x, j) => x + dt * v[j]))
+    q = k.clamp(
+      q.map((x, j) => {
+        const bias =
+          task === 'bias' && i >= 150 && i < 350 ? 0.04 * Math.cos(j) : 0
+        const limit = dt * spec.vel_limit[j]
+        return x + clamp(alpha * (cmd[j] + bias - x), -limit, limit)
+      }),
+    )
+    return frame
+  })
+}

@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>ArmPos · 机械臂位置控制实验室</title>
+    <meta
+      name="description"
+      content="交互式对比 Panda 与 xMate SR3-C 的关节空间、笛卡尔空间位置控制算法。"
+    />
+    <link rel="icon" href="./mark.svg" />
+  </head>
+  <body>
+    <header>
+      <div class="bar">
+        <a class="brand" href="#lab"><img src="./mark.svg" alt="" />ArmPos</a>
+        <nav>
+          <a href="#lab">控制演练场</a><a href="#guide">算法手册</a
+          ><a href="#bench">基准测试</a>
+        </nav>
+        <a class="git" href="https://github.com/QianYuan1437/ArmPos-Show"
+          >GitHub ↗</a
+        >
+      </div>
+    </header>
+    <main>
+      <section id="lab">
+        <div class="title">
+          <h1>机械臂位置控制</h1>
+          <span class="tag">运动层仿真 · 100 Hz</span>
+        </div>
+        <div class="layout">
+          <div class="left">
+            <div class="card">
+              <div class="stage">
+                <div id="viewer"></div>
+                <div id="loading">加载机械臂模型…</div>
+                <div class="legend">
+                  <span id="model"></span>
+                  <div><i></i>参考路径 <i class="orange"></i>实际轨迹</div>
+                </div>
+                <button class="subtle" id="camera">重置视角</button>
+                <span id="xyz"></span>
+              </div>
+              <div class="transport">
+                <button id="play" class="primary">▶ 播放</button
+                ><button id="rewind" title="回到起点" aria-label="回到起点">
+                  ↺</button
+                ><input
+                  id="time"
+                  aria-label="时间轴"
+                  type="range"
+                  min="0"
+                  max="500"
+                  value="0"
+                /><span id="stamp"></span
+                ><select id="rate" aria-label="播放速度">
+                  <option>0.25×</option>
+                  <option>0.5×</option>
+                  <option selected>1×</option>
+                  <option>2×</option>
+                </select>
+              </div>
+            </div>
+            <div class="card chart">
+              <div class="line">
+                <h2>跟踪误差 <small id="unit"></small></h2>
+                <button class="link" id="export">导出 CSV ↓</button>
+              </div>
+              <div class="stats" id="stats"></div>
+              <canvas
+                id="plot"
+                aria-label="随时间变化的位置误差，点击跳转"
+              ></canvas>
+            </div>
+          </div>
+          <aside class="card">
+            <div class="line">
+              <h2>实验设置</h2>
+              <button class="link" id="reset">恢复默认</button>
+            </div>
+            <label
+              >机械臂<select id="arm">
+                <option value="panda">Franka Panda · 7 轴</option>
+                <option value="sr3">xMate SR3-C · 6 轴</option>
+              </select></label
+            >
+            <div class="seg">
+              <button id="joint">关节空间</button
+              ><button id="cart">笛卡尔空间</button>
+            </div>
+            <label>参考轨迹<select id="task"></select></label>
+            <label>控制算法<select id="method"></select></label>
+            <div id="note"></div>
+            <hr />
+            <div id="sliders"></div>
+            <a class="more" href="#bench" id="compare"
+              >对比同一任务下的算法 →</a
+            >
+          </aside>
+        </div>
+      </section>
+      <section id="guide" hidden>
+        <div class="title">
+          <h1>算法手册</h1>
+          <span class="tag">13 种控制方法</span>
+        </div>
+        <p>
+          每个周期根据参考轨迹和控制器状态求出关节指令速度，再经过限幅、离散积分，输出绝对关节位置。点击任意算法，进入可调参的三维演练场。
+        </p>
+        <div id="chapters"></div>
+      </section>
+      <section id="bench" hidden>
+        <div class="title">
+          <h1>基准测试</h1>
+          <a class="more" href="./data/benchmark.csv" download
+            >全部 118 组 CSV ↓</a
+          >
+        </div>
+        <p>
+          Python 默认参数下的 5
+          秒仿真，按全程位置均方根误差从小到大排列。选择算法可在演练场复现。
+        </p>
+        <div class="filters">
+          <select id="bArm" aria-label="基准机械臂"></select
+          ><select id="bTask" aria-label="基准任务"></select>
+        </div>
+        <div class="card scroll">
+          <table>
+            <thead id="thead"></thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+        <div id="detail"></div>
+      </section>
+      <footer>
+        <span>ArmPos-Show · 运动学与一阶位置伺服模型，仅用于仿真</span
+        ><a
+          href="https://github.com/QianYuan1437/ArmPos-Show/blob/main/docs/methods.md"
+          >实验协议与公式 ↗</a
+        >
+      </footer>
+    </main>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
